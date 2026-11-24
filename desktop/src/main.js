@@ -25,6 +25,10 @@ const PARTITION = 'persist:collector'
 const MATCHERS = collector.matches.map((r) => new RegExp(r))
 
 let hostKey = ''
+// Set once the bundled host server is running; the collector then talks to it instead of the license server.
+let localHost = null
+let hostProc = null
+let hostWin = null
 let unlocked = false
 let attempts = 0
 let lockWin = null
@@ -168,6 +172,138 @@ function startRecheck() {
   }, RECHECK_MS)
 }
 
+const HOST_PORT = 3210
+
+function bundledHostDir() {
+  return app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(__dirname, '..', 'host')
+}
+
+function hostBundled() {
+  return fs.existsSync(path.join(bundledHostDir(), 'server.js'))
+}
+
+function freePort(preferred) {
+  return new Promise((resolve) => {
+    const attempt = (port) => {
+      const srv = require('node:net').createServer()
+      srv.once('error', () => (port === 0 ? resolve(0) : attempt(0)))
+      srv.listen(port, '0.0.0.0', () => {
+        const got = srv.address().port
+        srv.close(() => resolve(got))
+      })
+    }
+    attempt(preferred)
+  })
+}
+
+function lanAddress() {
+  for (const list of Object.values(os.networkInterfaces())) {
+    for (const i of list || []) if (i.family === 'IPv4' && !i.internal) return i.address
+  }
+  return '127.0.0.1'
+}
+
+function gatewayKey() {
+  const enc = readJson(settingsFile()).gatewayKey
+  if (!enc || !safeStorage.isEncryptionAvailable()) return ''
+  try {
+    return safeStorage.decryptString(Buffer.from(enc, 'base64'))
+  } catch {
+    return ''
+  }
+}
+
+function saveGatewayKey(key) {
+  const clean = String(key || '').trim()
+  const settings = readJson(settingsFile())
+  if (clean && safeStorage.isEncryptionAvailable()) settings.gatewayKey = safeStorage.encryptString(clean).toString('base64')
+  else delete settings.gatewayKey
+  fs.writeFileSync(settingsFile(), JSON.stringify(settings))
+}
+
+function stopHost() {
+  const proc = hostProc
+  hostProc = null
+  localHost = null
+  if (proc && !proc.killed) proc.kill()
+}
+
+// The host is the same Next.js app that runs on Vercel, started with Electron's own Node runtime so nothing else needs installing.
+async function startHost() {
+  if (localHost) return localHost
+  if (!hostBundled()) return null
+  const dir = bundledHostDir()
+  const port = await freePort(HOST_PORT)
+  const aiKey = gatewayKey()
+  const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
+    cwd: dir,
+    windowsHide: true,
+    stdio: 'ignore',
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      NODE_ENV: 'production',
+      PORT: String(port),
+      HOSTNAME: '0.0.0.0',
+      POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
+      ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
+    },
+  })
+  hostProc = proc
+  proc.on('exit', () => {
+    if (hostProc === proc) {
+      hostProc = null
+      localHost = null
+    }
+  })
+  const url = 'http://127.0.0.1:' + port
+  for (let i = 0; i < 80 && hostProc === proc; i++) {
+    try {
+      const res = await net.fetch(url + '/api/products')
+      if (res.ok) {
+        const data = await res.json()
+        if (data.accessKey) {
+          localHost = { url, port, key: String(data.accessKey) }
+          return localHost
+        }
+      }
+    } catch {}
+    await new Promise((r) => setTimeout(r, 500))
+  }
+  stopHost()
+  return null
+}
+
+function openHostConsole() {
+  if (!localHost) return false
+  if (hostWin) {
+    hostWin.focus()
+    return true
+  }
+  hostWin = new BrowserWindow({
+    width: 1280,
+    height: 860,
+    title: 'POD 印花主机控制台',
+    webPreferences: { partition: 'persist:host', contextIsolation: true, nodeIntegration: false, sandbox: true },
+  })
+  hostWin.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) {
+      if (url.startsWith(localHost?.url || '\0')) hostWin.loadURL(url)
+      else shell.openExternal(url)
+    }
+    return { action: 'deny' }
+  })
+  hostWin.loadURL(localHost.url)
+  hostWin.on('closed', () => (hostWin = null))
+  return true
+}
+
+function scriptCode() {
+  if (!localHost) return collector.code.split('__HOST_KEY__').join(hostKey)
+  const local = collector.licenseServer ? collector.code.split(collector.licenseServer).join(localHost.url) : collector.code
+  return local.split('__HOST_KEY__').join(localHost.key)
+}
+
 function enterApp(key) {
   unlocked = true
   activeKey = key
@@ -178,7 +314,9 @@ function enterApp(key) {
   const lingtu = settings.lingtu === false ? null : pickLingtu(bundledLingtuDir(), lingtuBaseDir())
   // A manually loaded copy of 灵图 would inject a second floating ball next to the built-in one.
   const manual = (settings.extensions || []).filter((d) => !lingtu || manifestOf(d)?.name !== LINGTU_NAME)
-  Promise.allSettled([...(lingtu ? [lingtu.dir] : []), ...manual].map(loadExtension)).finally(() => {
+  Promise.allSettled([...(lingtu ? [lingtu.dir] : []), ...manual].map(loadExtension))
+    .then(() => startHost().catch(() => null))
+    .finally(() => {
     createLauncher()
     lockWin?.close()
     scheduleUpdateChecks()
@@ -668,6 +806,7 @@ function buildMenu() {
         label: '文件',
         submenu: [
           { label: '打开启动页', accelerator: 'CmdOrCtrl+Shift+H', click: () => unlocked && createLauncher() },
+          { label: '打开主机控制台', accelerator: 'CmdOrCtrl+Shift+C', click: () => unlocked && openHostConsole() },
           { type: 'separator' },
           { role: 'quit', label: '退出' },
         ],
@@ -976,6 +1115,27 @@ ipcMain.handle('ui:open', (_e, url, autoAct) => {
 
 ipcMain.handle('ui:extension', () => unlocked && pickExtension())
 
+ipcMain.handle('ui:host-info', () => {
+  if (!unlocked) return null
+  return {
+    bundled: hostBundled(),
+    running: Boolean(localHost),
+    url: localHost ? localHost.url : '',
+    lan: localHost ? 'http://' + lanAddress() + ':' + localHost.port : '',
+    hasAiKey: Boolean(gatewayKey()),
+  }
+})
+ipcMain.handle('ui:host-open', () => unlocked && openHostConsole())
+ipcMain.handle('ui:host-ai-key', async (_e, key) => {
+  if (!unlocked) return false
+  saveGatewayKey(key)
+  // The key is passed through the environment, so the host has to restart to pick it up.
+  stopHost()
+  hostWin?.close()
+  await startHost()
+  return Boolean(localHost)
+})
+
 ipcMain.handle('ui:app-prefs', () => {
   if (!unlocked) return null
   const s = readJson(settingsFile())
@@ -1013,7 +1173,7 @@ ipcMain.on('gm:bootstrap', (e) => {
   const token = crypto.randomUUID()
   tokens.set(e.sender.id, token)
   menuCommands.set(e.sender.id, new Set())
-  e.returnValue = { token, code: collector.code.split('__HOST_KEY__').join(hostKey), name: collector.name, version: collector.version }
+  e.returnValue = { token, code: scriptCode(), name: collector.name, version: collector.version }
 })
 
 ipcMain.on('gm:get', (e, token, key) => {
@@ -1114,4 +1274,7 @@ app.whenReady().then(() => {
 })
 
 app.on('window-all-closed', () => app.quit())
-app.on('before-quit', flushValues)
+app.on('before-quit', () => {
+  flushValues()
+  stopHost()
+})

@@ -46,6 +46,11 @@ button.ghost, .chips button { background: var(--panel); border-color: var(--line
 
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 24px 28px 16px; border-bottom: 1px solid var(--line); }
 .top > div { display: flex; flex-direction: column; gap: 6px; max-width: 640px; }
+.hostbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 28px; border-bottom: 1px solid var(--line); background: var(--panel); }
+.hostbar[hidden] { display: none; }
+.hostbar-main { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.hostbar-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.hostbar-actions input { width: 280px; }
 .ver { color: var(--dim); font-size: 12px; border: 1px solid var(--line); border-radius: 999px; padding: 2px 10px; }
 main { padding: 20px 28px 32px; display: flex; flex-direction: column; gap: 20px; }
 .custom { display: flex; gap: 10px; }

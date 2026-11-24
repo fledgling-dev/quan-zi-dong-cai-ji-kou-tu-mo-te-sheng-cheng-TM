@@ -14,6 +14,17 @@
       </div>
       <span id="ver" class="ver"></span>
     </header>
+    <section id="host-bar" class="hostbar" hidden>
+      <div class="hostbar-main">
+        <strong>主机控制台</strong>
+        <span id="host-state" class="dim"></span>
+      </div>
+      <div class="hostbar-actions">
+        <button id="host-open" type="button">打开主机控制台</button>
+        <input id="host-ai-key" type="password" placeholder="AI Gateway 密钥（抠图后标题 / 模特图用）" autocomplete="off" aria-label="AI Gateway 密钥" />
+        <button id="host-ai-save" type="button" class="ghost">保存并重启主机</button>
+      </div>
+    </section>
     <main id="tab-settings">
       <nav class="subtabs" id="groups" aria-label="设置分类"></nav>
       <form id="settings" class="settings" autocomplete="off"></form>

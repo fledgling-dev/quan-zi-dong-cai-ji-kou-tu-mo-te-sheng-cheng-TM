@@ -1,0 +1,35 @@
+// Builds the Next.js host as a standalone server and copies it into desktop/host,
+// which electron-builder ships as resources/host inside the installer.
+import { spawnSync } from 'node:child_process'
+import { cpSync, existsSync, rmSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const root = join(here, '..', '..')
+const out = join(here, '..', 'host')
+
+const run = spawnSync('npx', ['--yes', 'next', 'build'], {
+  cwd: root,
+  stdio: 'inherit',
+  shell: true,
+  env: { ...process.env, POD_STANDALONE: '1', NEXT_TELEMETRY_DISABLED: '1' },
+})
+if (run.status !== 0) process.exit(run.status ?? 1)
+
+const standalone = join(root, 'next-host', 'standalone')
+if (!existsSync(join(standalone, 'server.js'))) {
+  console.error('未找到 next-host/standalone/server.js，next build 没有产出 standalone')
+  process.exit(1)
+}
+
+rmSync(out, { recursive: true, force: true })
+cpSync(standalone, out, { recursive: true, dereference: true })
+cpSync(join(root, 'next-host', 'static'), join(out, 'next-host', 'static'), { recursive: true })
+if (existsSync(join(root, 'public'))) cpSync(join(root, 'public'), join(out, 'public'), { recursive: true })
+
+// Tracing can drag in local dev data or the desktop folder itself; neither belongs in the installer.
+for (const junk of ['pod-data', 'desktop', 'worker', 'data', '.git', '.env.development.local']) {
+  rmSync(join(out, junk), { recursive: true, force: true })
+}
+console.log('host bundled into desktop/host')

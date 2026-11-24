@@ -3,13 +3,14 @@
   "productName": "MT采集器",
   "version": "1.7.4",
   "private": true,
-  "description": "MT采集器 Windows 桌面版（需密钥）",
+  "description": "MT采集器 + POD 印花主机 Windows 桌面版（需密钥）",
   "main": "src/main.js",
   "scripts": {
     "build:script": "node scripts/build-script.mjs",
     "start": "npm run build:script && electron .",
-    "dist": "npm run build:script && npm run fetch:lingtu && electron-builder --win --x64 --publish never",
-    "fetch:lingtu": "node scripts/fetch-lingtu.mjs"
+    "dist": "npm run build:script && npm run build:host && npm run fetch:lingtu && electron-builder --win --x64 --publish never",
+    "fetch:lingtu": "node scripts/fetch-lingtu.mjs",
+    "build:host": "node scripts/build-host.mjs"
   },
   "devDependencies": {
     "electron": "^45.0.0",
@@ -45,6 +46,13 @@
       {
         "from": "extensions",
         "to": "extensions",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "host",
+        "to": "host",
         "filter": [
           "**/*"
         ]
