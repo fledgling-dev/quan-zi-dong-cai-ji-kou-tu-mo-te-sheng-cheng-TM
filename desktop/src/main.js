@@ -233,14 +233,17 @@ function stopHost() {
   stopEngine()
 }
 
-// The cutout engine is the Python sub machine packed with PyInstaller (resources/engine). It serves the "抠图工具" page and also takes queued jobs.
+// The cutout engine is the Python sub machine (resources/engine): a PyInstaller engine.exe, or an embedded Python running app/sub_machine.py. It serves the "抠图工具" page and also takes queued jobs.
 let engineProc = null
 const ENGINE_PORT = 3211
 
 function engineExe() {
   const dir = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'engine')
-  const exe = path.join(dir, 'engine.exe')
-  return fs.existsSync(exe) ? { dir, exe } : null
+  const frozen = path.join(dir, 'engine.exe')
+  if (fs.existsSync(frozen)) return { dir, exe: frozen, pre: [] }
+  const py = path.join(dir, 'python', 'python.exe')
+  const script = path.join(dir, 'app', 'sub_machine.py')
+  return fs.existsSync(py) && fs.existsSync(script) ? { dir, exe: py, pre: [script] } : null
 }
 
 function stopEngine() {
@@ -254,7 +257,7 @@ function startEngine(port, host) {
   if (!found || engineProc) return
   const proc = spawn(
     found.exe,
-    ['--serve', String(port), '--host', host.url, '--key', host.key, '--name', '本机内置分机'],
+    [...found.pre, '--serve', String(port), '--host', host.url, '--key', host.key, '--name', '本机内置分机'],
     {
       cwd: found.dir,
       windowsHide: true,
