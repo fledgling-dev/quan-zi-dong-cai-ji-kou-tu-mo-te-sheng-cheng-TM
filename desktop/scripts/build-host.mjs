@@ -32,4 +32,11 @@ if (existsSync(join(root, 'public'))) cpSync(join(root, 'public'), join(out, 'pu
 for (const junk of ['pod-data', 'desktop', 'worker', 'data', '.git', '.env.development.local']) {
   rmSync(join(out, junk), { recursive: true, force: true })
 }
+// Only needed when the host was built somewhere other than Windows.
+if (process.platform !== 'win32') {
+  const win = spawnSync(process.execPath, [join(here, 'win-sharp.mjs')], { stdio: 'inherit' })
+  if (win.status !== 0) process.exit(win.status ?? 1)
+}
+const flatten = spawnSync(process.execPath, [join(here, 'flatten-host.mjs')], { stdio: 'inherit' })
+if (flatten.status !== 0) process.exit(flatten.status ?? 1)
 console.log('host bundled into desktop/host')

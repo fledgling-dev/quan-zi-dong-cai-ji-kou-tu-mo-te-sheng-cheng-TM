@@ -225,6 +225,19 @@ function saveGatewayKey(key) {
   fs.writeFileSync(settingsFile(), JSON.stringify(settings))
 }
 
+// Child output goes to userData/<name> (reset on each launch) so a host that fails to start can be diagnosed.
+const openedLogs = new Map()
+function logFd(name) {
+  if (!openedLogs.has(name)) {
+    try {
+      openedLogs.set(name, fs.openSync(path.join(app.getPath('userData'), name), 'w'))
+    } catch {
+      openedLogs.set(name, 'ignore')
+    }
+  }
+  return openedLogs.get(name)
+}
+
 function stopHost() {
   const proc = hostProc
   hostProc = null
@@ -261,7 +274,7 @@ function startEngine(port, host) {
     {
       cwd: found.dir,
       windowsHide: true,
-      stdio: 'ignore',
+      stdio: ['ignore', logFd('engine.log'), logFd('engine.log')],
       env: {
         ...process.env,
         POD_MODEL_DIR: path.join(app.getPath('userData'), 'pod-models'),
@@ -286,7 +299,7 @@ async function startHost() {
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,
     windowsHide: true,
-    stdio: 'ignore',
+    stdio: ['ignore', logFd('host.log'), logFd('host.log')],
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
