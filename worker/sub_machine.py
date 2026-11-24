@@ -1,63 +1,90 @@
 #!/usr/bin/env python3
-"""POD 印花分机：从主机领取商品主图 -> 本地抠出印花 -> 把透明 PNG 传回主机。
+"""POD 印花分机：从主机领取商品主图 -> 本机抠出印花 -> 把透明 PNG 传回主机。
+
+抠图算法来自 temu AI 印花提取：U2-Net 找出衣服 -> 按黑/白底色分离印花 -> 去褶皱/领标/杂块，
+本地可信度低于阈值时自动交给 Google AI 重抠，颜色始终取自原图像素。
 
 用法:
-    python sub_machine.py --host http://192.168.1.10:3000 --key 你的访问密钥 --name 分机A
-
-抠图在本机完成（rembg / U2-Net），主机只负责存库、识别颜色、生成标题和模特图。
+    python sub_machine.py --host http://192.168.1.10:3000 --key 访问密钥 --name 分机A --google-key AIza...
 """
 import argparse
-import io
+import os
 import socket
 import sys
 import time
 
 import requests
-from PIL import Image
 
-try:
-    from rembg import new_session, remove
-except ImportError:
-    sys.exit("缺少 rembg，请先运行: pip install -r requirements.txt")
-
-
-def crop_to_content(img: Image.Image, pad: int = 8) -> Image.Image:
-    """去掉透明边，只保留印花本体。"""
-    bbox = img.getchannel("A").point(lambda a: 255 if a > 16 else 0).getbbox()
-    if not bbox:
-        raise ValueError("没有识别到印花")
-    left, top, right, bottom = bbox
-    left, top = max(0, left - pad), max(0, top - pad)
-    right, bottom = min(img.width, right + pad), min(img.height, bottom + pad)
-    return img.crop((left, top, right, bottom))
+from pod_extract.extractor import ExtractOptions
+from pod_extract.google_ai import DEFAULT_MODEL, GoogleAI
+from pod_extract.output import OutputOptions
+from pod_extract.processor import JobOptions, Processor
 
 
-def cut_print(raw: bytes, session) -> bytes:
-    src = Image.open(io.BytesIO(raw)).convert("RGBA")
-    # 主图太大时先缩小，抠图更快；印花足够清晰即可。
-    if max(src.size) > 1600:
-        src.thumbnail((1600, 1600))
-    out = remove(src, session=session, alpha_matting=False)
-    out = crop_to_content(out)
-    buf = io.BytesIO()
-    out.save(buf, format="PNG")
-    return buf.getvalue()
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="POD 印花分机")
+    p.add_argument("--host", required=True, help="主机地址，例如 http://192.168.1.10:3000")
+    p.add_argument("--key", required=True, help="主机控制台显示的访问密钥")
+    p.add_argument("--name", default=socket.gethostname(), help="本机名称（显示在主机的分机列表）")
+    p.add_argument("--idle", type=float, default=5.0, help="没有任务时的轮询间隔（秒）")
+
+    g = p.add_argument_group("抠图设置")
+    g.add_argument("--mode", choices=["auto", "local", "ai"], default="auto",
+                   help="auto 本地优先、可信度低时改用 Google AI（默认）；local 仅本地；ai 仅 Google AI")
+    g.add_argument("--shirt", choices=["auto", "black", "white"], default="auto", help="衣服颜色，默认自动识别")
+    g.add_argument("--sensitivity", type=int, default=50, help="灵敏度 0-100，越高越能抠出淡色细节，过高会带入褶皱")
+    g.add_argument("--feather", type=int, default=5, help="边缘柔化 0-5")
+    g.add_argument("--keep-all-regions", action="store_true", help="不限制只提取衣服上被包围的区域")
+    g.add_argument("--keep-small", action="store_true", help="不去除领标、吊牌等小杂块")
+    g.add_argument("--knockout-fabric", action="store_true", help="斑驳做旧印花：把露出的布料挖成透明（Google AI）")
+    g.add_argument("--threshold", type=float, default=0.8, help="本地可信度低于该值时自动改用 Google AI，默认 0.8")
+    g.add_argument("--no-verify", action="store_true", help="不做 AI 结果与本地结果的对比校验")
+
+    g = p.add_argument_group("Google AI")
+    g.add_argument("--google-key", default=os.environ.get("GOOGLE_API_KEY", ""), help="Google API Key，也可用环境变量 GOOGLE_API_KEY")
+    g.add_argument("--google-model", default=DEFAULT_MODEL, help=f"图片模型，默认 {DEFAULT_MODEL}")
+    g.add_argument("--proxy", default=os.environ.get("HTTPS_PROXY", ""), help="访问 Google 的代理，例如 http://127.0.0.1:7890")
+
+    g = p.add_argument_group("导出设置")
+    g.add_argument("--size", choices=["crop", "long", "canvas"], default="crop",
+                   help="crop 原始大小裁掉留白（默认）；long 长边放大到 --long-side；canvas 放入固定画布")
+    g.add_argument("--long-side", type=int, default=4500)
+    g.add_argument("--canvas", default="4500x5400", help="画布宽x高，默认 4500x5400")
+    g.add_argument("--align", choices=["center", "top"], default="center", help="画布内对齐方式")
+    g.add_argument("--padding", type=int, default=20, help="印花四周保留的透明边距（像素）")
+    return p.parse_args()
+
+
+def build_options(a: argparse.Namespace) -> JobOptions:
+    cw, ch = (int(v) for v in a.canvas.lower().split("x"))
+    return JobOptions(
+        mode=a.mode,
+        threshold=a.threshold,
+        verify_ai=not a.no_verify,
+        extract=ExtractOptions(
+            shirt_color=a.shirt,
+            sensitivity=max(0, min(100, a.sensitivity)),
+            feather=max(0, min(5, a.feather)),
+            enclosed_only=not a.keep_all_regions,
+            remove_small=not a.keep_small,
+            knockout_fabric=a.knockout_fabric,
+        ),
+        output=OutputOptions(
+            size_mode=a.size, long_side=a.long_side, canvas_w=cw, canvas_h=ch, align=a.align, padding=a.padding
+        ),
+    )
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="POD 印花分机")
-    parser.add_argument("--host", required=True, help="主机地址，例如 http://192.168.1.10:3000")
-    parser.add_argument("--key", required=True, help="主机控制台显示的访问密钥")
-    parser.add_argument("--name", default=socket.gethostname(), help="本机名称（显示在主机的分机列表）")
-    parser.add_argument("--model", default="u2net", help="rembg 模型，默认 u2net；速度优先可用 u2netp")
-    parser.add_argument("--idle", type=float, default=5.0, help="没有任务时的轮询间隔（秒）")
-    args = parser.parse_args()
-
+    args = parse_args()
+    opts = build_options(args)
     host = args.host.rstrip("/")
     headers = {"x-pod-key": args.key}
-    session = new_session(args.model)
+    google = GoogleAI(args.google_key, args.google_model, args.proxy)
+    print("正在加载抠图模型…")
+    processor = Processor(google)
     http = requests.Session()
-    print(f"[分机 {args.name}] 已连接 {host}，等待任务…")
+    print(f"[分机 {args.name}] 已连接 {host}，Google AI：{'已开通' if google.enabled else '未填 Key（仅本地）'}，等待任务…")
 
     while True:
         try:
@@ -81,17 +108,19 @@ def main() -> None:
         try:
             img = http.get(f"{host}{job['imagePath']}", headers=headers, timeout=60)
             img.raise_for_status()
-            png = cut_print(img.content, session)
+            result = processor.process(img.content, opts)
             seconds = round(time.time() - started)
             up = http.post(
                 f"{host}/api/worker/result/{job_id}",
                 params={"device": args.name, "seconds": seconds},
-                data=png,
+                data=result.png,
                 headers={**headers, "content-type": "image/png"},
-                timeout=120,
+                timeout=180,
             )
             up.raise_for_status()
-            print(f"  完成 #{job_id}，用时 {seconds}s")
+            print(f"  完成 #{job_id}（{result.method}，可信度 {result.confidence:.0%}，{result.shirt_color}），用时 {seconds}s")
+            if result.message:
+                print(f"  提示：{result.message}")
         except Exception as e:  # 失败的任务回报给主机，可在控制台重试
             print(f"  失败 #{job_id}：{e}")
             try:

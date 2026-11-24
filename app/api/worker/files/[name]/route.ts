@@ -1,17 +1,30 @@
 import fs from "node:fs/promises"
 import path from "node:path"
+import { zipSync } from "fflate"
 
-const allowed = new Set(["sub_machine.py", "requirements.txt", "README.md"])
+const WORKER_DIR = path.join(process.cwd(), "worker")
+const SKIP = new Set(["__pycache__", "models", ".venv"])
 
-// Sub machines download their Python program straight from the host.
+async function collect(dir: string, prefix = "", out: Record<string, Uint8Array> = {}) {
+  for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
+    if (SKIP.has(entry.name) || entry.name.endsWith(".pyc")) continue
+    const full = path.join(dir, entry.name)
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name
+    if (entry.isDirectory()) await collect(full, rel, out)
+    else out[`pod-worker/${rel}`] = new Uint8Array(await fs.readFile(full))
+  }
+  return out
+}
+
+// Sub machines download their whole Python program (sub_machine.py + pod_extract/) as one zip.
 export async function GET(_req: Request, ctx: { params: Promise<{ name: string }> }) {
   const { name } = await ctx.params
-  if (!allowed.has(name)) return new Response("Not found", { status: 404 })
-  const buf = await fs.readFile(path.join(process.cwd(), "worker", name))
-  return new Response(new Uint8Array(buf), {
+  if (name !== "pod-worker.zip") return new Response("Not found", { status: 404 })
+  const zip = zipSync(await collect(WORKER_DIR))
+  return new Response(new Uint8Array(zip), {
     headers: {
-      "content-type": "text/plain; charset=utf-8",
-      "content-disposition": `attachment; filename="${name}"`,
+      "content-type": "application/zip",
+      "content-disposition": 'attachment; filename="pod-worker.zip"',
     },
   })
 }
