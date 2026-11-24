@@ -25,6 +25,7 @@ export type Product = {
   new_title: string | null
   new_title_zh: string | null
   title_lang: string | null
+  keywords: string | null
   pipeline_error: string | null
   created_by: string | null
   created_at: string
@@ -39,6 +40,10 @@ export type BlankModel = {
   py: number
   pw: number
   uses: number
+  name: string
+  note: string
+  enabled: number
+  source: "ai" | "upload"
   created_at: string
 }
 
@@ -106,7 +111,53 @@ function open(): DatabaseSync {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS licenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      note TEXT NOT NULL DEFAULT '',
+      max_devices INTEGER NOT NULL DEFAULT 1,
+      expires_at TEXT,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS license_devices (
+      license_id INTEGER NOT NULL,
+      machine_id TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL,
+      PRIMARY KEY (license_id, machine_id)
+    );
+    CREATE TABLE IF NOT EXISTS collector_cmds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device TEXT NOT NULL,
+      cmd TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      taken_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS collector_status (
+      device TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `)
+  for (const col of [
+    "name TEXT NOT NULL DEFAULT ''",
+    "note TEXT NOT NULL DEFAULT ''",
+    "enabled INTEGER NOT NULL DEFAULT 1",
+    "source TEXT NOT NULL DEFAULT 'ai'",
+  ]) {
+    try {
+      db.exec(`ALTER TABLE blank_models ADD COLUMN ${col}`)
+    } catch {
+      // column already exists
+    }
+  }
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN keywords TEXT")
+  } catch {
+    // column already exists
+  }
   return db
 }
 
@@ -129,6 +180,7 @@ export function setSetting(key: string, value: string) {
 }
 
 export type Settings = {
+  autoCut: boolean
   autoTitle: boolean
   autoModel: boolean
   langMode: "site" | "fixed"
@@ -137,6 +189,7 @@ export type Settings = {
 
 export function getSettings(): Settings {
   return {
+    autoCut: getSetting("autoCut", "1") === "1",
     autoTitle: getSetting("autoTitle", "1") === "1",
     autoModel: getSetting("autoModel", "1") === "1",
     langMode: getSetting("langMode", "site") === "fixed" ? "fixed" : "site",

@@ -268,7 +268,7 @@ const COLLECTOR_BODY = String.raw`
   var MALE_WORDS = ['男装', '男士', '男款', '男式', '男性', '男生', '男', "men's", 'mens', 'men', 'man', 'male', 'herren', 'homme', 'hombre', 'uomo', 'masculina', 'pria', 'メンズ'];
 
   var DEFAULTS = {
-    useAi: true, gemKey: '', gemModel: 'gemini-4-hydrogen',
+    useAi: true, gemKey: '', gemModel: 'gemini-4-hydrogen', gemBase: '',
     minSales: 20, target: 60, maxPages: 5, blackOnly: true, pixelCheck: true, darkMin: 40, gender: 'men',
     enterStore: false, storeCount: 3, storeTarget: 30,
     handoff: 'host', clickGap: 3, saveOriginal: false, aiCheck: true, aiVision: true,
@@ -292,8 +292,8 @@ const COLLECTOR_BODY = String.raw`
   cfg.catKws = Object.assign({}, cfg.catKws);
   function cat() { return CATS[cfg.category] || CATS.cotton; }
   function colorModeNow() { return cfg.colorMode; }
-  // This build always hands finished items to the host machine; its address and key are baked in when the script is served.
-  cfg.handoff = 'host';
+  // 'host' sends to the host machine, 'both' sends to the host and also presses Alt+1 for 灵图; its address and key are baked in when the script is served.
+  if (['host', 'both', 'alt1', 'click', 'mark'].indexOf(cfg.handoff) < 0) cfg.handoff = 'host';
   var HOST_URL = '__HOST_URL__';
   var HOST_KEY = '__HOST_KEY__';
   if (!cfg.deviceName) { cfg.deviceName = '采集机-' + Math.random().toString(36).slice(2, 6); GM_setValue('cfg', cfg); }
@@ -839,7 +839,8 @@ const COLLECTOR_BODY = String.raw`
     var run = handoffLock.then(async function () {
       var card = liveCard(item);
       if (!card) return { ok: false, note: '卡片已不在页面上' };
-      if (cfg.handoff === 'host') {
+      var hostNote = '';
+      if (cfg.handoff === 'host' || cfg.handoff === 'both') {
         var payload = {
           site: siteLabel(item.ctx.country), sourceUrl: item.productUrl,
           title: item.title, imageUrl: item.imageUrl, device: cfg.deviceName
@@ -857,10 +858,13 @@ const COLLECTOR_BODY = String.raw`
           try { msg = JSON.parse(hr.responseText).error || ''; } catch (e2) {}
           return { ok: false, note: '主机拒绝 ' + hr.status + ' ' + msg };
         }
-        markCard(card, 'ok', '已发送到主机');
-        await humanGap();
-        await maybeRest();
-        return { ok: true, note: '已发送到主机' };
+        if (cfg.handoff === 'host') {
+          markCard(card, 'ok', '已发送到主机');
+          await humanGap();
+          await maybeRest();
+          return { ok: true, note: '已发送到主机' };
+        }
+        hostNote = '已发送到主机，';
       }
       if (cfg.handoff === 'mark') { markCard(card, 'ok', '审核通过，鼠标移上去按 Alt+1'); return { ok: true, note: '已标记，待手动 Alt+1' }; }
       card.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -885,7 +889,7 @@ const COLLECTOR_BODY = String.raw`
       }
       await humanGap();
       await maybeRest();
-      return { ok: true, note: note };
+      return { ok: true, note: hostNote + note };
     });
     handoffLock = run.catch(function () {});
     return run;
@@ -902,6 +906,11 @@ const COLLECTOR_BODY = String.raw`
       fr.readAsDataURL(r.response);
     });
   }
+  function geminiUrl() {
+    var base = String(cfg.gemBase || '').trim().replace(/\/+$/, '');
+    if (!base) return GEMINI_URL;
+    return /\/chat\/completions$/.test(base) ? base : base + '/chat/completions';
+  }
   async function askAi(content) {
     if (!cfg.useAi) throw new Error('Gemini 功能已关闭，要用请在「AI/去重」里勾选「启用 Gemini」');
     if (!cfg.gemKey) throw new Error('请先在「AI/去重」里填写 Gemini API Key');
@@ -914,7 +923,7 @@ const COLLECTOR_BODY = String.raw`
     var body = JSON.stringify({ model: cfg.gemModel, temperature: 0.1, reasoning_effort: 'low', messages: [{ role: 'user', content: content }] });
     for (var attempt = 0; ; attempt++) {
       var r = await gmRequest({
-        method: 'POST', url: GEMINI_URL,
+        method: 'POST', url: geminiUrl(),
         headers: { 'content-type': 'application/json', authorization: 'Bearer ' + cfg.gemKey },
         data: body
       });
@@ -922,7 +931,11 @@ const COLLECTOR_BODY = String.raw`
       try { json = JSON.parse(r.responseText); } catch (e) {}
       if ((r.status === 429 || r.status >= 500) && attempt < 3) { await sleep(5000 * (attempt + 1)); continue; }
       var err = json && (json.error || (Array.isArray(json) && json[0] && json[0].error));
-      if (r.status >= 400 || !json || !json.choices) throw new Error('Gemini 接口出错：' + ((err && err.message) || ('HTTP ' + r.status)));
+      if (r.status >= 400 || !json || !json.choices) {
+        var emsg = (err && err.message) || ('HTTP ' + r.status);
+        if (/location is not supported/i.test(emsg)) emsg += '（当前网络所在地区不支持 Gemini：请打开代理软件并设为「全局」，或在「AI/去重」里填写「Gemini 接口地址」）';
+        throw new Error('Gemini 接口出错：' + emsg);
+      }
       var text = (json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '';
       var m = text.match(/\{[\s\S]*\}/);
       if (!m) throw new Error('Gemini 没有返回 JSON');
@@ -986,8 +999,8 @@ const COLLECTOR_BODY = String.raw`
     var sg = sc.getContext('2d', { willReadFrequently: true });
     sg.drawImage(cv, x0, y0, w, h, 0, 0, 9, 8);
     var p = sg.getImageData(0, 0, 9, 8).data, bits = '', hex = '';
-    function gray(x, y) { var o = (y * 9 + x) * 4; return p[o] * 0.299 + p[o + 1] * 0.587 + p[o + 2] * 0.114; }
-    for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) bits += gray(x, y) > gray(x + 1, y) ? '1' : '0';
+    function lumAt(x, y) { var o = (y * 9 + x) * 4; return p[o] * 0.299 + p[o + 1] * 0.587 + p[o + 2] * 0.114; }
+    for (var y = 0; y < 8; y++) for (var x = 0; x < 8; x++) bits += lumAt(x, y) > lumAt(x + 1, y) ? '1' : '0';
     for (var b = 0; b < 64; b += 4) hex += parseInt(bits.substr(b, 4), 2).toString(16);
     var stairs = stackedShirts(g.getImageData(0, 0, W, H).data, W, H);
     return {
@@ -2584,11 +2597,20 @@ const COLLECTOR_BODY = String.raw`
           hint('不勾选＝所有功能都不用Gemini：不审核、不翻译关键词、「Gemini帮我想更多词」和「推荐站点」也停用，不产生任何Gemini费用。随机生成关键词、像素颜色判断、去重照常工作。') +
           field('Gemini API Key（Google AI Studio）', input('gemKey', 'type="password"')) +
           field('模型 / 接入点 ID', input('gemModel')) +
+          field('Gemini 接口地址（可选）', input('gemBase', 'placeholder="留空 = 官方地址"')) +
+          hint('提示「User location is not supported」说明当前网络所在地区不能用 Gemini：先打开代理软件并设为全局模式；或者填一个可用的中转地址（形如 https://你的中转/v1beta/openai，不要带 /chat/completions）。') +
           hint('在 aistudio.google.com/apikey 免费创建 Key。模型推荐 gemini-4-hydrogen（准）；想更省钱可填 gemini-3.5-flash-lite。画图/语音/视频模型不能用，填了会自动改回。') +
           check('aiCheck', '用Gemini审核每个商品（违规 / IP 侵权）') +
           check('aiVision', '审核时看图（双面 / 满印 / 颜色）') +
           '<div style="border-top:1px solid ' + C.line + ';margin:8px 0;padding-top:8px"><strong>同步到主机</strong></div>' +
           hint('审核通过的商品（原标题 + 原主图）自动发送到主机：' + HOST_URL) +
+          field('审核通过后', '<select data-k="handoff" style="' + inputCss + '">' +
+            '<option value="host">只发送到主机</option>' +
+            '<option value="both">发送到主机 + 同时按 Alt+1 交给灵图</option>' +
+            '<option value="alt1">只按 Alt+1（灵图采集并同步）</option>' +
+            '<option value="click">只点灵图「采集并同步」按钮</option>' +
+            '<option value="mark">只标记，手动 Alt+1</option>' +
+            '</select>') +
           field('本机名称', input('deviceName', 'type="text"')) +
           field('每次采集间隔（秒）', input('clickGap', 'type="number" min="1" max="30"')) +
           check('saveOriginal', '同时把原图和标题保存到电脑') +
@@ -2722,7 +2744,7 @@ const COLLECTOR_BODY = String.raw`
   $('previewKw').onclick = function () { previewKeywords().catch(function (e) { log(e.message, true); }); };
   $('copyKw').onclick = copyScopeToOthers;
 
-  ['gemKey', 'gemModel', 'skipWords', 'removeWords', 'mustWords', 'handoff', 'schedule', 'reportTime', 'pushType', 'pushKey', 'colorMode'].forEach(function (k) {
+  ['gemKey', 'gemModel', 'gemBase', 'skipWords', 'removeWords', 'mustWords', 'handoff', 'schedule', 'reportTime', 'pushType', 'pushKey', 'colorMode'].forEach(function (k) {
     $(k).value = cfg[k];
     $(k).onchange = function () {
       var v = $(k).value.trim();
@@ -2742,7 +2764,7 @@ const COLLECTOR_BODY = String.raw`
     $(k).onchange = function () { cfg[k] = $(k).checked; save(); };
   });
   function applyAiState() {
-    ['aiCheck', 'aiVision', 'kwTranslate', 'genKw', 'recommend', 'gemKey', 'gemModel'].forEach(function (k) {
+    ['aiCheck', 'aiVision', 'kwTranslate', 'genKw', 'recommend', 'gemKey', 'gemModel', 'gemBase'].forEach(function (k) {
       var el = $(k);
       if (!el) return;
       el.disabled = !cfg.useAi;
@@ -2948,6 +2970,61 @@ const COLLECTOR_BODY = String.raw`
   $('csv').onclick = function () { exportCsv(false); };
   $('csvToday').onclick = function () { exportCsv(true); };
 
+  // Heartbeat to the host console: report progress, receive remote commands and pushed settings (applied once per revision).
+  var HOST_CFG_KEYS = ['sites', 'platKws', 'catKws', 'category', 'colorMode', 'skipWords', 'removeWords', 'mustWords', 'handoff', 'aiCheck', 'aiVision', 'gemKey', 'gemModel',
+    'clickGap', 'saveOriginal', 'dailyCap', 'schedule', 'reportTime', 'pushType', 'pushKey', 'beep', 'kwAutoRand', 'userFirst', 'storeMinSales', 'blackCount', 'whiteCount', 'lightMin'];
+  var seenCmds = {};
+  function applyHostCfg(pushed, rev) {
+    Object.keys(pushed).forEach(function (k) {
+      var v = pushed[k];
+      if (k === 'sites' && v && typeof v === 'object') {
+        Object.keys(v).forEach(function (id) { if (cfg.sites[id]) cfg.sites[id].on = !!(v[id] && v[id].on); });
+      } else if ((k === 'platKws' || k === 'catKws') && v && typeof v === 'object') {
+        cfg[k] = Object.assign({}, cfg[k], v);
+      } else if (HOST_CFG_KEYS.indexOf(k) >= 0 && v !== undefined && v !== null && v !== '') {
+        cfg[k] = v;
+      }
+    });
+    save();
+    compileRules();
+    GM_setValue('hostRev', rev);
+    log('已应用主机下发的设置 v' + rev + '（面板里的输入框刷新页面后同步显示）');
+  }
+  function runRemote(cmd) {
+    if (cmd === 'start') $('start').onclick();
+    else if (cmd === 'here') $('here').onclick();
+    else if (cmd === 'pause') $('pause').onclick();
+    else if (cmd === 'end') $('end').onclick();
+    else if (cmd === 'csv') exportCsv(false);
+    else if (cmd === 'reload') location.reload();
+    log('主机指令：' + cmd);
+  }
+  async function heartbeat() {
+    var j = getJob(), t = j && j.tasks && j.tasks[j.idx], st = dayStats();
+    var status = {
+      running: !!j, paused: !!(j && !running), site: t && t.site ? siteLabel(siteBy(t.site)) : '', keyword: t && t.keyword ? t.keyword : '',
+      collected: st.saved || 0, synced: st.saved || 0, url: location.href.slice(0, 200)
+    };
+    try {
+      var r = await gmRequest({
+        method: 'POST', url: HOST_URL + '/api/collector/poll', timeout: 8000,
+        headers: { 'content-type': 'application/json', 'x-pod-key': HOST_KEY },
+        data: JSON.stringify({ device: cfg.deviceName, status: status, rev: GM_getValue('hostRev', 0) })
+      });
+      if (r.status !== 200) return;
+      var res = JSON.parse(r.responseText);
+      if (res.cfg) applyHostCfg(res.cfg, res.rev);
+      (res.commands || []).forEach(function (c) {
+        var key = c + ':' + Math.floor(Date.now() / 60000);
+        if (seenCmds[key]) return;
+        seenCmds[key] = 1;
+        runRemote(c);
+      });
+    } catch (e) {}
+  }
+  setInterval(heartbeat, 4000);
+  heartbeat();
+
   function log(msg, err) {
     var line = document.createElement('div');
     line.textContent = new Date().toTimeString().slice(0, 8) + ' ' + msg;
@@ -3061,7 +3138,7 @@ export function buildUserscript(hostUrl: string, hostKey: string) {
     '// ==UserScript==',
     '// @name         Temu 爆款图案采集 → 灵图',
     '// @namespace    temu-lingtu-collector',
-    '// @version      6.44.0',
+    '// @version      6.45.0',
     '// @description  多平台（Temu / SHEIN / Etsy / Amazon / Shopee / Lazada / 速卖通）多国家筛选高销量黑色 T 恤，Gemini审核违规/IP/双面/满印，通过的自动点灵图插件「采集并同步」',
     ...matches.map((m) => '// @match        ' + m),
     '// @include      /^https?:\\/\\/([^/]+\\.)?shein\\.[a-z.]+\\/.*$/',

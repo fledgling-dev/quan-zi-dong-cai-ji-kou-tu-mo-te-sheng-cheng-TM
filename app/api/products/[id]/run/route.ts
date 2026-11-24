@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server"
+import { kickAuto } from "@/lib/auto"
 import { getProduct, updateProduct } from "@/lib/db"
 import { runModel, runTitle, runTone } from "@/lib/pipeline"
 
@@ -14,7 +15,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
 
   try {
     if (body.step === "recut") {
-      updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null })
+      updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null, print_tone: null })
+      kickAuto()
     } else if (body.step === "tone") {
       await runTone(id)
     } else if (body.step === "title") {

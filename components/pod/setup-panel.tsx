@@ -60,20 +60,23 @@ export function SetupPanel({ devices, accessKey }: { devices: Device[]; accessKe
 
         <h3 className="pt-2 text-sm font-semibold">2. 分机：启动抠图程序</h3>
         <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-          在需要抠图的电脑上安装 Python 3.10+，下载下面两个文件，然后运行命令。可以同时开多台分机，任务自动分配，抠好的印花都会汇总到主机。
+          在需要抠图的电脑上安装 Python 3.10+，下载并解压分机程序包，然后运行命令。可以同时开多台分机，任务自动分配，抠好的印花都会汇总到主机。
+          抠图算法与「Temu POD 印花提取」一致：本地 U2-Net 识别黑/白衣服并去褶皱、领标，本地可信度低于 80% 时自动改用 Google AI。
         </p>
-        <div className="flex gap-2">
-          <a href="/api/worker/files/sub_machine.py" className={buttonVariants({ size: "sm", variant: "outline" })}>
-            sub_machine.py
-          </a>
-          <a href="/api/worker/files/requirements.txt" className={buttonVariants({ size: "sm", variant: "outline" })}>
-            requirements.txt
-          </a>
-        </div>
-        <CopyBlock label="安装依赖" value="pip install -r requirements.txt" />
+        <a
+          href="/api/worker/files/pod-worker.zip"
+          className={`${buttonVariants({ size: "sm", variant: "outline" })} self-start`}
+        >
+          下载分机程序包 pod-worker.zip
+        </a>
+        <CopyBlock label="安装依赖（在解压目录内）" value="pip install -r requirements.txt" />
         <CopyBlock
-          label="启动分机"
+          label="启动分机（仅本地抠图）"
           value={`python sub_machine.py --host ${origin} --key ${accessKey} --name 分机A`}
+        />
+        <CopyBlock
+          label="启动分机（本地 + Google AI 兜底，国内加 --proxy）"
+          value={`python sub_machine.py --host ${origin} --key ${accessKey} --name 分机A --google-key 你的GoogleAPIKey`}
         />
       </div>
 

@@ -1,0 +1,79 @@
+name: Desktop EXE
+
+on:
+  push:
+    paths:
+      - 'desktop/**'
+      - 'app/**'
+      - 'lib/**'
+      - 'worker/**'
+      - 'components/**'
+      - 'next.config.mjs'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: worker/requirements.txt
+
+      - name: Install engine dependencies
+        run: |
+          pip install -r worker/requirements.txt pyinstaller
+
+      - name: Install host dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+
+      - name: Build EXE
+        working-directory: desktop
+        run: npm run dist
+        env:
+          LICENSE_SERVER: ${{ vars.LICENSE_SERVER }}
+
+      - name: Publish to release "desktop-latest"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-latest
+          name: MT采集器 Windows 版
+          body: 整套（采集器 + POD 印花主机）打包在一个 exe 里，无需另外安装。下载 portable.exe 双击即用（首次运行会自动复制一份到桌面「采集」文件夹），或下载 setup.exe 安装（默认安装到桌面「采集」文件夹）。启动需要输入密钥。
+          files: desktop/dist/*.exe
+          make_latest: true
+
+      - name: Remove older installers from the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ver = (Get-Content desktop/package.json -Raw | ConvertFrom-Json).version
+          $names = gh release view desktop-latest -R ${{ github.repository }} --json assets --jq '.assets[].name'
+          foreach ($n in $names) {
+            if ($n -like '*.exe' -and $n -notlike "*-$ver-*") {
+              gh release delete-asset desktop-latest $n -R ${{ github.repository }} -y
+            }
+          }

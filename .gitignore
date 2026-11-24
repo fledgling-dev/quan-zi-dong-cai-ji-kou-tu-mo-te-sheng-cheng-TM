@@ -27,3 +27,9 @@ yarn-error.log*
 next-env.d.ts
 # POD data
 /pod-data
+
+/.next-host/
+/next-host/
+
+desktop/engine/
+desktop/engine-build/

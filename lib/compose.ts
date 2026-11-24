@@ -66,10 +66,10 @@ export async function generateBlankModel(tone: Tone): Promise<BlankModel> {
 }
 
 export function pickBlankModel(tone: Tone, preferId?: number | null): BlankModel | undefined {
-  const models = listBlankModels().filter((m) => m.tone === tone)
+  const models = listBlankModels().filter((m) => m.tone === tone && m.enabled)
   if (!models.length) return undefined
   if (preferId) {
-    const hit = models.find((m) => m.id === preferId)
+    const hit = listBlankModels().find((m) => m.id === preferId)
     if (hit) return hit
   }
   // Least-used first so products spread across the model library.
@@ -127,4 +127,21 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer): Promi
     .composite([{ input: patch, left, top }])
     .jpeg({ quality: 93 })
     .toBuffer()
+}
+
+// Reads the chest area of an uploaded model photo to tell whether the tee is black or white.
+export async function detectShirtTone(image: Buffer): Promise<Tone> {
+  const meta = await sharp(image).metadata()
+  const w = meta.width ?? 0
+  const h = meta.height ?? 0
+  if (!w || !h) return "black"
+  const { data } = await sharp(image)
+    .extract({ left: Math.round(w * 0.38), top: Math.round(h * 0.38), width: Math.round(w * 0.24), height: Math.round(h * 0.16) })
+    .resize(24, 24, { fit: "fill" })
+    .removeAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true })
+  let lum = 0
+  for (let i = 0; i < data.length; i += 3) lum += (0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2]) / 255
+  return lum / (data.length / 3) > 0.5 ? "white" : "black"
 }
