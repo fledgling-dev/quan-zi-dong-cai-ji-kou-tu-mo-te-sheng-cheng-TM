@@ -18,13 +18,29 @@ export async function POST(req: Request) {
   }
 }
 
-// Adjusts where the print lands on this model (center x, top y, width as fractions of the image).
+// Edits a model: print position, name, note, enabled flag, or tee tone (every field is optional).
 export async function PATCH(req: Request) {
-  const body = (await req.json()) as { id: number; px: number; py: number; pw: number }
+  const body = (await req.json()) as {
+    id: number
+    px?: number
+    py?: number
+    pw?: number
+    name?: string
+    note?: string
+    enabled?: boolean
+    tone?: string
+  }
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Number(v)))
-  db()
-    .prepare("UPDATE blank_models SET px = ?, py = ?, pw = ? WHERE id = ?")
-    .run(clamp(body.px, 0.2, 0.8), clamp(body.py, 0.1, 0.7), clamp(body.pw, 0.1, 0.7), body.id)
+  const sets: string[] = []
+  const args: (string | number)[] = []
+  if (body.px !== undefined) (sets.push("px = ?"), args.push(clamp(body.px, 0.2, 0.8)))
+  if (body.py !== undefined) (sets.push("py = ?"), args.push(clamp(body.py, 0.1, 0.7)))
+  if (body.pw !== undefined) (sets.push("pw = ?"), args.push(clamp(body.pw, 0.1, 0.7)))
+  if (typeof body.name === "string") (sets.push("name = ?"), args.push(body.name.slice(0, 40)))
+  if (typeof body.note === "string") (sets.push("note = ?"), args.push(body.note.slice(0, 200)))
+  if (typeof body.enabled === "boolean") (sets.push("enabled = ?"), args.push(body.enabled ? 1 : 0))
+  if (body.tone === "black" || body.tone === "white") (sets.push("tone = ?"), args.push(body.tone))
+  if (sets.length) db().prepare(`UPDATE blank_models SET ${sets.join(", ")} WHERE id = ?`).run(...args, body.id)
   return NextResponse.json({ ok: true })
 }
 

@@ -230,6 +230,46 @@ function stopHost() {
   hostProc = null
   localHost = null
   if (proc && !proc.killed) proc.kill()
+  stopEngine()
+}
+
+// The cutout engine is the Python sub machine packed with PyInstaller (resources/engine). It serves the "抠图工具" page and also takes queued jobs.
+let engineProc = null
+const ENGINE_PORT = 3211
+
+function engineExe() {
+  const dir = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'engine')
+  const exe = path.join(dir, 'engine.exe')
+  return fs.existsSync(exe) ? { dir, exe } : null
+}
+
+function stopEngine() {
+  const proc = engineProc
+  engineProc = null
+  if (proc && !proc.killed) proc.kill()
+}
+
+function startEngine(port, host) {
+  const found = engineExe()
+  if (!found || engineProc) return
+  const proc = spawn(
+    found.exe,
+    ['--serve', String(port), '--host', host.url, '--key', host.key, '--name', '本机内置分机'],
+    {
+      cwd: found.dir,
+      windowsHide: true,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        POD_MODEL_DIR: path.join(app.getPath('userData'), 'pod-models'),
+        POD_BUNDLED_MODEL_DIR: path.join(found.dir, 'models'),
+      },
+    },
+  )
+  engineProc = proc
+  proc.on('exit', () => {
+    if (engineProc === proc) engineProc = null
+  })
 }
 
 // The host is the same Next.js app that runs on Vercel, started with Electron's own Node runtime so nothing else needs installing.
@@ -238,6 +278,7 @@ async function startHost() {
   if (!hostBundled()) return null
   const dir = bundledHostDir()
   const port = await freePort(HOST_PORT)
+  const enginePort = engineExe() ? await freePort(ENGINE_PORT) : 0
   const aiKey = gatewayKey()
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,
@@ -250,6 +291,7 @@ async function startHost() {
       PORT: String(port),
       HOSTNAME: '0.0.0.0',
       POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
+      ...(enginePort ? { POD_ENGINE_URL: 'http://127.0.0.1:' + enginePort } : {}),
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
     },
   })
@@ -268,6 +310,7 @@ async function startHost() {
         const data = await res.json()
         if (data.accessKey) {
           localHost = { url, port, key: String(data.accessKey) }
+          if (enginePort) startEngine(enginePort, localHost)
           return localHost
         }
       }

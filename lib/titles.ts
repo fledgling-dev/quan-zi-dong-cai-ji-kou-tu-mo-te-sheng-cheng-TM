@@ -1,20 +1,19 @@
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import sharp from "sharp"
-import bank from "./keyword-bank.json"
 import { TEXT_MODEL } from "./config"
 import { readFileRel } from "./files"
 import type { Product } from "./db"
+import { getTitleBank, stripBanned, type TitleBank } from "./title-bank"
 
-type Bank = typeof bank
-
-function bankAsText(b: Bank): string {
+function bankAsText(b: TitleBank): string {
   const dims = b.dimensions
     .map((d) => `- ${d.dimension}（${d.priority || "可选"}）：${d.keywords.join("、")}`)
     .join("\n")
   const hot = b.hot.map((d) => `- ${d.dimension}：${d.keywords.join("、")}${d.note ? `（${d.note}）` : ""}`).join("\n")
   const rules = b.rules.map((r) => `- ${r.name}：${r.text}`).join("\n")
-  return `【各维度关键词（中文）】\n${dims}\n\n【可塞标题热搜词（中文）】\n${hot}\n\n【标题优化公式与经验】\n${rules}`
+  const banned = b.banned.length ? `\n\n【禁用词（标题中绝对不能出现，含各语种同义表达）】\n${b.banned.join("、")}` : ""
+  return `【各维度关键词（中文）】\n${dims}\n\n【可塞标题热搜词（中文）】\n${hot}\n\n【标题优化公式与经验】\n${rules}${banned}`
 }
 
 const titleSchema = z.object({
@@ -36,6 +35,7 @@ async function flattenOnGrey(rel: string): Promise<Buffer> {
 
 export async function generateTitle(p: Product, lang: string, tone: "black" | "white"): Promise<TitleResult> {
   const colorWord = tone === "black" ? "黑色" : "白色"
+  const { bank } = getTitleBank()
 
   const image = p.print_image
     ? await flattenOnGrey(p.print_image)
@@ -70,5 +70,5 @@ ${bankAsText(bank)}
     messages: [{ role: "user", content }],
     output: Output.object({ schema: titleSchema }),
   })
-  return output
+  return { ...output, title: stripBanned(output.title, bank.banned) }
 }

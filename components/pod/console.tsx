@@ -6,14 +6,18 @@ import { call, fetcher, LANGS, type Overview } from "./api"
 import { AddProduct } from "./add-product"
 import { CollectorControl, CollectorData } from "./collector-control"
 import { CollectorSettings } from "./collector-settings"
+import { MattingTool } from "./matting-tool"
 import { ModelsPanel } from "./models-panel"
 import { ProductCard } from "./product-card"
 import { SetupPanel } from "./setup-panel"
+import { TitleBankPanel } from "./title-bank-panel"
 
-type Tab = "products" | "models" | "collect" | "control" | "data" | "setup"
+type Tab = "products" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "products", label: "商品库" },
+  { id: "matting", label: "抠图工具" },
+  { id: "titles", label: "标题库" },
   { id: "models", label: "模特库" },
   { id: "collect", label: "采集设置" },
   { id: "control", label: "任务控制" },
@@ -123,7 +127,9 @@ export function Console() {
         </>
       )}
 
-      {tab === "models" && <ModelsPanel models={blankModels} onChange={() => mutate()} />}
+      {tab === "matting" && <MattingTool onSaved={() => mutate()} />}
+      {tab === "titles" && <TitleBankPanel />}
+      {tab === "models" && <ModelsPanel models={blankModels} products={products} onChange={() => mutate()} />}
       {tab === "collect" && <CollectorSettings />}
       {tab === "control" && <CollectorControl />}
       {tab === "data" && <CollectorData onImported={() => mutate()} />}

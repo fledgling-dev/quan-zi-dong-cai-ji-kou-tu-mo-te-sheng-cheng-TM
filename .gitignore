@@ -30,3 +30,6 @@ next-env.d.ts
 
 /.next-host/
 /next-host/
+
+desktop/engine/
+desktop/engine-build/

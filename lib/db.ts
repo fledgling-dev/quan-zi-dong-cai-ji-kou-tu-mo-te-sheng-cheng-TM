@@ -39,6 +39,10 @@ export type BlankModel = {
   py: number
   pw: number
   uses: number
+  name: string
+  note: string
+  enabled: number
+  source: "ai" | "upload"
   created_at: string
 }
 
@@ -136,6 +140,18 @@ function open(): DatabaseSync {
       updated_at TEXT NOT NULL
     );
   `)
+  for (const col of [
+    "name TEXT NOT NULL DEFAULT ''",
+    "note TEXT NOT NULL DEFAULT ''",
+    "enabled INTEGER NOT NULL DEFAULT 1",
+    "source TEXT NOT NULL DEFAULT 'ai'",
+  ]) {
+    try {
+      db.exec(`ALTER TABLE blank_models ADD COLUMN ${col}`)
+    } catch {
+      // column already exists
+    }
+  }
   return db
 }
 

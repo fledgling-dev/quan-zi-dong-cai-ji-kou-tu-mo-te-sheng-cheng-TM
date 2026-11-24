@@ -25,7 +25,10 @@ from .google_ai import KEY_COLORS, SUPPORTED_RATIOS, GoogleAI, pick_key_color
 from .output import OutputOptions, finalize
 
 MODEL_URL = "https://github.com/danielgatis/rembg/releases/download/v0.0.0/u2net.onnx"
-MODEL_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+MODEL_DIR = os.environ.get("POD_MODEL_DIR") or os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "models")
+# 安装包自带的轻量模型（u2netp，约 4.6MB）放在这里，保证离线也能抠图
+BUNDLED_MODEL_DIR = os.environ.get("POD_BUNDLED_MODEL_DIR", "")
+MODEL_ORDER = ("isnet-general-use.onnx", "u2net.onnx", "u2netp.onnx")
 
 
 @dataclass
@@ -46,19 +49,41 @@ class JobResult:
     message: str
 
 
-def ensure_model() -> str:
-    """优先用 models/ 里的模型，其次复用 rembg 的 ~/.u2net，都没有就下载 u2net.onnx（约 170MB）。"""
-    for folder in (MODEL_DIR, os.path.expanduser("~/.u2net")):
-        for name in ("isnet-general-use.onnx", "u2net.onnx", "u2netp.onnx"):
+def find_model() -> str | None:
+    """按 isnet > u2net > u2netp 的顺序找已有的模型文件。"""
+    folders = [f for f in (MODEL_DIR, BUNDLED_MODEL_DIR, os.path.expanduser("~/.u2net")) if f]
+    for name in MODEL_ORDER:
+        for folder in folders:
             path = os.path.join(folder, name)
             if os.path.isfile(path):
                 return path
+    return None
+
+
+def download_model(proxy: str = "", name: str = "u2net.onnx") -> str:
+    """下载完整版 U2-Net（约 170MB）到 MODEL_DIR；先写 .part 再改名，中断不会留下坏文件。"""
+    import requests
+
     os.makedirs(MODEL_DIR, exist_ok=True)
-    target = os.path.join(MODEL_DIR, "u2net.onnx")
-    print(f"首次运行，正在下载抠图模型 u2net.onnx（约 170MB）到 {target} ...")
-    urllib.request.urlretrieve(MODEL_URL, target + ".part")
+    target = os.path.join(MODEL_DIR, name)
+    url = MODEL_URL.rsplit("/", 1)[0] + "/" + name
+    proxies = {"http": proxy, "https": proxy} if proxy else None
+    with requests.get(url, stream=True, timeout=30, proxies=proxies) as res:
+        res.raise_for_status()
+        with open(target + ".part", "wb") as f:
+            for chunk in res.iter_content(1 << 20):
+                f.write(chunk)
     os.replace(target + ".part", target)
     return target
+
+
+def ensure_model() -> str:
+    """优先用已有模型（自带轻量版也算），都没有才同步下载 u2net.onnx。"""
+    found = find_model()
+    if found:
+        return found
+    print(f"首次运行，正在下载抠图模型 u2net.onnx（约 170MB）到 {MODEL_DIR} ...")
+    return download_model()
 
 
 def decode_image(raw: bytes) -> np.ndarray:
@@ -87,6 +112,18 @@ class Processor:
     def __init__(self, google: GoogleAI):
         self.google = google
         self.model = SaliencyModel(ensure_model())
+
+    @property
+    def model_name(self) -> str:
+        return self.model.name
+
+    def reload_model(self) -> bool:
+        """找到更好的模型（例如后台下载完成的 u2net）就换上，返回是否发生了切换。"""
+        path = find_model()
+        if path and os.path.basename(path) != self.model.name:
+            self.model = SaliencyModel(path)
+            return True
+        return False
 
     def _ai_once(self, bgr, shirt, opts, ref_alpha, strict) -> ExtractResult:
         h, w = bgr.shape[:2]

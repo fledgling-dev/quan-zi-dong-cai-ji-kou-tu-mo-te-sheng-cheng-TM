@@ -1,16 +1,17 @@
 {
   "name": "tm-collector",
   "productName": "MT采集器",
-  "version": "1.7.5",
+  "version": "1.8.0",
   "private": true,
   "description": "MT采集器 + POD 印花主机 Windows 桌面版（需密钥）",
   "main": "src/main.js",
   "scripts": {
     "build:script": "node scripts/build-script.mjs",
     "start": "npm run build:script && electron .",
-    "dist": "npm run build:script && npm run build:host && npm run fetch:lingtu && electron-builder --win --x64 --publish never",
+    "dist": "npm run build:script && npm run build:host && npm run build:engine && npm run fetch:lingtu && electron-builder --win --x64 --publish never",
     "fetch:lingtu": "node scripts/fetch-lingtu.mjs",
-    "build:host": "node scripts/build-host.mjs"
+    "build:host": "node scripts/build-host.mjs",
+    "build:engine": "node scripts/build-engine.mjs"
   },
   "devDependencies": {
     "electron": "^45.0.0",
@@ -53,6 +54,13 @@
       {
         "from": "host",
         "to": "host",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "engine",
+        "to": "engine",
         "filter": [
           "**/*"
         ]
