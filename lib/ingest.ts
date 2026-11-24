@@ -1,0 +1,85 @@
+import { db, getAccessKey, now, updateProduct } from "./db"
+import { langFromSite } from "./config"
+import { extFromType, saveFile } from "./files"
+
+export function checkKey(req: Request): boolean {
+  const key = req.headers.get("x-pod-key") || new URL(req.url).searchParams.get("key")
+  return !!key && key === getAccessKey()
+}
+
+export const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "content-type, x-pod-key",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+}
+
+export type IngestInput = {
+  site?: string
+  lang?: string
+  sourceUrl?: string
+  title?: string
+  imageUrl?: string
+  imageBase64?: string
+  device?: string
+}
+
+async function fetchImage(url: string, referer?: string): Promise<{ buf: Buffer; type: string }> {
+  const res = await fetch(url, {
+    headers: {
+      "user-agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+      ...(referer ? { referer } : {}),
+    },
+    signal: AbortSignal.timeout(20000),
+  })
+  if (!res.ok) throw new Error(`下载主图失败 ${res.status}`)
+  return { buf: Buffer.from(await res.arrayBuffer()), type: res.headers.get("content-type") || "" }
+}
+
+export async function ingestProduct(input: IngestInput): Promise<{ id: number; created: boolean }> {
+  const site = (input.site || "other").trim()
+  const lang = input.lang || langFromSite(site)
+  const sourceUrl = input.sourceUrl?.trim() || null
+  const title = (input.title || "").trim()
+
+  let image: { buf: Buffer; type: string } | null = null
+  if (input.imageBase64) {
+    const m = input.imageBase64.match(/^data:([^;]+);base64,(.*)$/)
+    image = m
+      ? { buf: Buffer.from(m[2], "base64"), type: m[1] }
+      : { buf: Buffer.from(input.imageBase64, "base64"), type: "image/jpeg" }
+  } else if (input.imageUrl) {
+    image = await fetchImage(input.imageUrl, sourceUrl ?? undefined)
+  }
+  if (!image) throw new Error("缺少主图（imageUrl 或 imageBase64）")
+
+  const existing = sourceUrl
+    ? (db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl) as { id: number } | undefined)
+    : undefined
+
+  let id: number
+  let created = false
+  if (existing) {
+    id = existing.id
+  } else {
+    const ts = now()
+    const info = db()
+      .prepare(
+        `INSERT INTO products (site, lang, source_url, original_title, created_by, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(site, lang, sourceUrl, title, input.device ?? null, ts, ts)
+    id = Number(info.lastInsertRowid)
+    created = true
+  }
+
+  const rel = await saveFile("orig", id, image.buf, extFromType(image.type, input.imageUrl))
+  updateProduct(id, {
+    original_image: rel,
+    original_title: title || undefined,
+    site,
+    lang,
+    ...(created ? {} : { cut_status: "pending", cut_error: null }),
+  })
+  return { id, created }
+}

@@ -1,0 +1,224 @@
+"use client"
+
+import { useState } from "react"
+import { Button, buttonVariants } from "@/components/ui/button"
+import type { BlankModel, Product } from "@/lib/db"
+import { call, fileUrl, LANGS } from "./api"
+
+const CUT_LABEL: Record<Product["cut_status"], string> = {
+  pending: "等待分机抠图",
+  cutting: "分机抠图中",
+  done: "已抠图",
+  failed: "抠图失败",
+}
+
+function Thumb({ src, label, checker }: { src: string | null; label: string; checker?: boolean }) {
+  return (
+    <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <div
+        className={`flex aspect-square items-center justify-center overflow-hidden rounded-md border border-border ${
+          checker ? "bg-[repeating-conic-gradient(#e5e5e5_0%_25%,#fff_0%_50%)] bg-[length:16px_16px]" : "bg-muted"
+        }`}
+      >
+        {src ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt={label} className="size-full object-contain" loading="lazy" />
+        ) : (
+          <span className="text-xs text-muted-foreground">暂无</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function ProductCard({
+  product: p,
+  models,
+  onChange,
+}: {
+  product: Product
+  models: BlankModel[]
+  onChange: () => void
+}) {
+  const [busy, setBusy] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [title, setTitle] = useState(p.new_title ?? "")
+  const [lastSynced, setLastSynced] = useState(p.new_title ?? "")
+
+  // Pick up a title generated on the server while the user is not editing.
+  if ((p.new_title ?? "") !== lastSynced) {
+    setLastSynced(p.new_title ?? "")
+    setTitle(p.new_title ?? "")
+  }
+
+  async function run(step: string, extra: Record<string, unknown> = {}) {
+    setBusy(step)
+    setError(null)
+    try {
+      await call(`/api/products/${p.id}/run`, "POST", { step, ...extra })
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "处理失败")
+    } finally {
+      setBusy(null)
+      onChange()
+    }
+  }
+
+  async function patch(body: Record<string, unknown>) {
+    await call(`/api/products/${p.id}`, "PATCH", body)
+    onChange()
+  }
+
+  const toneModels = models.filter((m) => m.tone === p.print_tone)
+  const message = error || p.pipeline_error || p.cut_error
+
+  return (
+    <article className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
+      <header className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="rounded-md bg-secondary px-2 py-1 font-medium">{p.site}</span>
+        <span
+          className={`rounded-md px-2 py-1 font-medium ${
+            p.cut_status === "done"
+              ? "bg-emerald-100 text-emerald-800"
+              : p.cut_status === "failed"
+                ? "bg-red-100 text-red-800"
+                : "bg-amber-100 text-amber-800"
+          }`}
+        >
+          {CUT_LABEL[p.cut_status]}
+          {p.cut_by ? ` · ${p.cut_by}` : ""}
+        </span>
+        {p.print_tone && (
+          <span className="rounded-md bg-secondary px-2 py-1">
+            对标主体：{p.print_tone === "black" ? "黑色 T 恤" : "白色 T 恤"}
+          </span>
+        )}
+        <span className="ml-auto text-muted-foreground">#{p.id}</span>
+      </header>
+
+      <div className="flex gap-3">
+        <Thumb src={fileUrl(p.original_image)} label="原主图" />
+        <Thumb src={fileUrl(p.print_image)} label="抠出的印花" checker />
+        <Thumb src={fileUrl(p.model_image)} label="欧美男模穿搭" />
+      </div>
+
+      <div className="flex flex-col gap-1">
+        <span className="text-xs text-muted-foreground">原标题</span>
+        <p className="text-sm leading-relaxed text-pretty">
+          {p.source_url ? (
+            <a href={p.source_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:underline">
+              {p.original_title}
+            </a>
+          ) : (
+            p.original_title
+          )}
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={`title-${p.id}`} className="text-xs text-muted-foreground">
+            新标题（{p.title_lang || p.lang}）
+          </label>
+          {p.new_title_zh && <span className="truncate text-xs text-muted-foreground">中文：{p.new_title_zh}</span>}
+        </div>
+        <textarea
+          id={`title-${p.id}`}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={() => title !== (p.new_title ?? "") && patch({ new_title: title })}
+          rows={3}
+          placeholder="抠图完成并识别颜色后自动生成"
+          className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
+        <div className="flex items-center justify-between text-xs text-muted-foreground">
+          <span>{title.length} 字符</span>
+          {p.design_desc && <span className="truncate pl-3">识别：{p.design_desc}</span>}
+        </div>
+      </div>
+
+      {message && (
+        <p role="alert" className="rounded-md bg-red-50 px-3 py-2 text-xs text-red-800">
+          {message}
+        </p>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2">
+        <select
+          aria-label="标题语种"
+          value={p.lang}
+          onChange={(e) => patch({ lang: e.target.value })}
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+        >
+          {LANGS.map((l) => (
+            <option key={l}>{l}</option>
+          ))}
+        </select>
+        <select
+          aria-label="对标主体颜色"
+          value={p.print_tone ?? ""}
+          onChange={(e) => e.target.value && patch({ print_tone: e.target.value })}
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+        >
+          <option value="">颜色未识别</option>
+          <option value="black">黑 T 恤</option>
+          <option value="white">白 T 恤</option>
+        </select>
+        <select
+          aria-label="指定模特"
+          value={p.model_id ?? ""}
+          onChange={(e) => patch({ model_id: e.target.value ? Number(e.target.value) : null })}
+          className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+        >
+          <option value="">模特：自动轮换</option>
+          {toneModels.map((m) => (
+            <option key={m.id} value={m.id}>
+              模特 #{m.id}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" disabled={!!busy} onClick={() => run("recut")}>
+          重新抠图
+        </Button>
+        <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("tone")}>
+          {busy === "tone" ? "识别中…" : "识别黑/白"}
+        </Button>
+        <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("title", { lang: p.lang })}>
+          {busy === "title" ? "生成中…" : "生成标题"}
+        </Button>
+        <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("model", { modelId: p.model_id })}>
+          {busy === "model" ? "合成中…" : "生成模特图"}
+        </Button>
+        <Button size="sm" disabled={!!busy || !p.print_image} onClick={() => run("all", { lang: p.lang, modelId: p.model_id })}>
+          {busy === "all" ? "处理中…" : "全部重跑"}
+        </Button>
+        {p.model_image && (
+          <a
+            href={fileUrl(p.model_image) ?? "#"}
+            download={`model-${p.id}.png`}
+            className={buttonVariants({ size: "sm", variant: "ghost" })}
+          >
+            下载模特图
+          </a>
+        )}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto text-destructive"
+          disabled={!!busy}
+          onClick={async () => {
+            if (!confirm("确定删除这条商品？")) return
+            await call(`/api/products/${p.id}`, "DELETE")
+            onChange()
+          }}
+        >
+          删除
+        </Button>
+      </div>
+    </article>
+  )
+}

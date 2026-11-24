@@ -1,0 +1,35 @@
+import { NextResponse } from "next/server"
+import { getProduct, updateProduct } from "@/lib/db"
+import { runModel, runTitle, runTone } from "@/lib/pipeline"
+
+export const maxDuration = 300
+
+type Step = "tone" | "title" | "model" | "recut" | "all"
+
+export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const id = Number((await ctx.params).id)
+  const p = getProduct(id)
+  if (!p) return NextResponse.json({ error: "商品不存在" }, { status: 404 })
+  const body = (await req.json()) as { step: Step; lang?: string; modelId?: number | null }
+
+  try {
+    if (body.step === "recut") {
+      updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null })
+    } else if (body.step === "tone") {
+      await runTone(id)
+    } else if (body.step === "title") {
+      await runTitle(id, body.lang)
+    } else if (body.step === "model") {
+      await runModel(id, { modelId: body.modelId })
+    } else if (body.step === "all") {
+      await runTone(id)
+      await runTitle(id, body.lang)
+      await runModel(id, { modelId: body.modelId })
+    }
+    return NextResponse.json({ ok: true })
+  } catch (e) {
+    const message = e instanceof Error ? e.message : "处理失败"
+    updateProduct(id, { pipeline_error: message })
+    return NextResponse.json({ error: message }, { status: 500 })
+  }
+}
