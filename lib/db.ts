@@ -106,6 +106,35 @@ function open(): DatabaseSync {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS licenses (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      note TEXT NOT NULL DEFAULT '',
+      max_devices INTEGER NOT NULL DEFAULT 1,
+      expires_at TEXT,
+      revoked INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS license_devices (
+      license_id INTEGER NOT NULL,
+      machine_id TEXT NOT NULL,
+      label TEXT NOT NULL DEFAULT '',
+      first_seen TEXT NOT NULL,
+      last_seen TEXT NOT NULL,
+      PRIMARY KEY (license_id, machine_id)
+    );
+    CREATE TABLE IF NOT EXISTS collector_cmds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      device TEXT NOT NULL,
+      cmd TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      taken_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS collector_status (
+      device TEXT PRIMARY KEY,
+      status TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `)
   return db
 }

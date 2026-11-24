@@ -292,8 +292,8 @@ const COLLECTOR_BODY = String.raw`
   cfg.catKws = Object.assign({}, cfg.catKws);
   function cat() { return CATS[cfg.category] || CATS.cotton; }
   function colorModeNow() { return cfg.colorMode; }
-  // This build always hands finished items to the host machine; its address and key are baked in when the script is served.
-  cfg.handoff = 'host';
+  // 'host' sends to the host machine, 'both' sends to the host and also presses Alt+1 for 灵图; its address and key are baked in when the script is served.
+  if (['host', 'both', 'alt1', 'click', 'mark'].indexOf(cfg.handoff) < 0) cfg.handoff = 'host';
   var HOST_URL = '__HOST_URL__';
   var HOST_KEY = '__HOST_KEY__';
   if (!cfg.deviceName) { cfg.deviceName = '采集机-' + Math.random().toString(36).slice(2, 6); GM_setValue('cfg', cfg); }
@@ -839,7 +839,8 @@ const COLLECTOR_BODY = String.raw`
     var run = handoffLock.then(async function () {
       var card = liveCard(item);
       if (!card) return { ok: false, note: '卡片已不在页面上' };
-      if (cfg.handoff === 'host') {
+      var hostNote = '';
+      if (cfg.handoff === 'host' || cfg.handoff === 'both') {
         var payload = {
           site: siteLabel(item.ctx.country), sourceUrl: item.productUrl,
           title: item.title, imageUrl: item.imageUrl, device: cfg.deviceName
@@ -857,10 +858,13 @@ const COLLECTOR_BODY = String.raw`
           try { msg = JSON.parse(hr.responseText).error || ''; } catch (e2) {}
           return { ok: false, note: '主机拒绝 ' + hr.status + ' ' + msg };
         }
-        markCard(card, 'ok', '已发送到主机');
-        await humanGap();
-        await maybeRest();
-        return { ok: true, note: '已发送到主机' };
+        if (cfg.handoff === 'host') {
+          markCard(card, 'ok', '已发送到主机');
+          await humanGap();
+          await maybeRest();
+          return { ok: true, note: '已发送到主机' };
+        }
+        hostNote = '已发送到主机，';
       }
       if (cfg.handoff === 'mark') { markCard(card, 'ok', '审核通过，鼠标移上去按 Alt+1'); return { ok: true, note: '已标记，待手动 Alt+1' }; }
       card.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -885,7 +889,7 @@ const COLLECTOR_BODY = String.raw`
       }
       await humanGap();
       await maybeRest();
-      return { ok: true, note: note };
+      return { ok: true, note: hostNote + note };
     });
     handoffLock = run.catch(function () {});
     return run;
@@ -2589,6 +2593,13 @@ const COLLECTOR_BODY = String.raw`
           check('aiVision', '审核时看图（双面 / 满印 / 颜色）') +
           '<div style="border-top:1px solid ' + C.line + ';margin:8px 0;padding-top:8px"><strong>同步到主机</strong></div>' +
           hint('审核通过的商品（原标题 + 原主图）自动发送到主机：' + HOST_URL) +
+          field('审核通过后', '<select data-k="handoff" style="' + inputCss + '">' +
+            '<option value="host">只发送到主机</option>' +
+            '<option value="both">发送到主机 + 同时按 Alt+1 交给灵图</option>' +
+            '<option value="alt1">只按 Alt+1（灵图采集并同步）</option>' +
+            '<option value="click">只点灵图「采集并同步」按钮</option>' +
+            '<option value="mark">只标记，手动 Alt+1</option>' +
+            '</select>') +
           field('本机名称', input('deviceName', 'type="text"')) +
           field('每次采集间隔（秒）', input('clickGap', 'type="number" min="1" max="30"')) +
           check('saveOriginal', '同时把原图和标题保存到电脑') +
@@ -2947,6 +2958,61 @@ const COLLECTOR_BODY = String.raw`
   $('end').onclick = function () { running = false; queue.length = 0; setJob(null); log('任务已结束'); render(); };
   $('csv').onclick = function () { exportCsv(false); };
   $('csvToday').onclick = function () { exportCsv(true); };
+
+  // Heartbeat to the host console: report progress, receive remote commands and pushed settings (applied once per revision).
+  var HOST_CFG_KEYS = ['sites', 'platKws', 'catKws', 'category', 'colorMode', 'skipWords', 'removeWords', 'mustWords', 'handoff', 'aiCheck', 'aiVision', 'gemKey', 'gemModel',
+    'clickGap', 'saveOriginal', 'dailyCap', 'schedule', 'reportTime', 'pushType', 'pushKey', 'beep', 'kwAutoRand', 'userFirst', 'storeMinSales', 'blackCount', 'whiteCount', 'lightMin'];
+  var seenCmds = {};
+  function applyHostCfg(pushed, rev) {
+    Object.keys(pushed).forEach(function (k) {
+      var v = pushed[k];
+      if (k === 'sites' && v && typeof v === 'object') {
+        Object.keys(v).forEach(function (id) { if (cfg.sites[id]) cfg.sites[id].on = !!(v[id] && v[id].on); });
+      } else if ((k === 'platKws' || k === 'catKws') && v && typeof v === 'object') {
+        cfg[k] = Object.assign({}, cfg[k], v);
+      } else if (HOST_CFG_KEYS.indexOf(k) >= 0 && v !== undefined && v !== null && v !== '') {
+        cfg[k] = v;
+      }
+    });
+    save();
+    compileRules();
+    GM_setValue('hostRev', rev);
+    log('已应用主机下发的设置 v' + rev + '（面板里的输入框刷新页面后同步显示）');
+  }
+  function runRemote(cmd) {
+    if (cmd === 'start') $('start').onclick();
+    else if (cmd === 'here') $('here').onclick();
+    else if (cmd === 'pause') $('pause').onclick();
+    else if (cmd === 'end') $('end').onclick();
+    else if (cmd === 'csv') exportCsv(false);
+    else if (cmd === 'reload') location.reload();
+    log('主机指令：' + cmd);
+  }
+  async function heartbeat() {
+    var j = getJob(), t = j && j.tasks && j.tasks[j.idx], st = dayStats();
+    var status = {
+      running: !!j, paused: !!(j && !running), site: t && t.site ? siteLabel(siteBy(t.site)) : '', keyword: t && t.keyword ? t.keyword : '',
+      collected: st.saved || 0, synced: st.saved || 0, url: location.href.slice(0, 200)
+    };
+    try {
+      var r = await gmRequest({
+        method: 'POST', url: HOST_URL + '/api/collector/poll', timeout: 8000,
+        headers: { 'content-type': 'application/json', 'x-pod-key': HOST_KEY },
+        data: JSON.stringify({ device: cfg.deviceName, status: status, rev: GM_getValue('hostRev', 0) })
+      });
+      if (r.status !== 200) return;
+      var res = JSON.parse(r.responseText);
+      if (res.cfg) applyHostCfg(res.cfg, res.rev);
+      (res.commands || []).forEach(function (c) {
+        var key = c + ':' + Math.floor(Date.now() / 60000);
+        if (seenCmds[key]) return;
+        seenCmds[key] = 1;
+        runRemote(c);
+      });
+    } catch (e) {}
+  }
+  setInterval(heartbeat, 4000);
+  heartbeat();
 
   function log(msg, err) {
     var line = document.createElement('div');

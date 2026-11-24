@@ -4,15 +4,20 @@ import { useState } from "react"
 import useSWR from "swr"
 import { call, fetcher, LANGS, type Overview } from "./api"
 import { AddProduct } from "./add-product"
+import { CollectorControl, CollectorData } from "./collector-control"
+import { CollectorSettings } from "./collector-settings"
 import { ModelsPanel } from "./models-panel"
 import { ProductCard } from "./product-card"
 import { SetupPanel } from "./setup-panel"
 
-type Tab = "products" | "models" | "setup"
+type Tab = "products" | "models" | "collect" | "control" | "data" | "setup"
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "products", label: "商品库" },
   { id: "models", label: "模特库" },
+  { id: "collect", label: "采集设置" },
+  { id: "control", label: "任务控制" },
+  { id: "data", label: "采集数据" },
   { id: "setup", label: "分机与安装" },
 ]
 
@@ -119,6 +124,9 @@ export function Console() {
       )}
 
       {tab === "models" && <ModelsPanel models={blankModels} onChange={() => mutate()} />}
+      {tab === "collect" && <CollectorSettings />}
+      {tab === "control" && <CollectorControl />}
+      {tab === "data" && <CollectorData onImported={() => mutate()} />}
       {tab === "setup" && <SetupPanel devices={devices} accessKey={accessKey} />}
     </div>
   )
