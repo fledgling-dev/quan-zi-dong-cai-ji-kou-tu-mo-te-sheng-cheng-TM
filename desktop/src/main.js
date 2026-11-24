@@ -145,6 +145,9 @@ function recalledKey() {
   }
 }
 
+// Set to true to bring back the key prompt and periodic online re-verification.
+const LICENSE_REQUIRED = false
+
 let activeKey = ''
 let lastVerifiedAt = 0
 let recheckTimer = null
@@ -160,6 +163,7 @@ function lockOut(message) {
 
 function startRecheck() {
   clearInterval(recheckTimer)
+  if (!LICENSE_REQUIRED) return
   recheckTimer = setInterval(async () => {
     const r = await verifyOnline(activeKey)
     if (r.ok) {
@@ -1270,7 +1274,8 @@ app.whenReady().then(() => {
     }
   })
   buildMenu()
-  createLockWindow()
+  if (LICENSE_REQUIRED) createLockWindow()
+  else enterApp('')
 })
 
 app.on('window-all-closed', () => app.quit())
