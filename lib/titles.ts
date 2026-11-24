@@ -20,6 +20,9 @@ const titleSchema = z.object({
   design: z.string().describe("用中文一句话描述印花图案的内容、主题、风格，例如：狼头剪影 + 复古字母，哥特摇滚风"),
   title: z.string().describe("目标语种的最终商品标题"),
   titleZh: z.string().describe("该标题对应的中文参考译文"),
+  keywords: z
+    .array(z.string())
+    .describe("8-12 个目标语种的搜索关键词（单个词或短语，来自图案内容、风格、场景、人群），按搜索热度从高到低排列"),
 })
 
 export type TitleResult = z.infer<typeof titleSchema>
@@ -54,7 +57,8 @@ ${bankAsText(bank)}
 4. 颜色必须是${colorWord}（成品是${colorWord}T恤）。人群固定为男士（男装）。
 5. 禁止促销词和夸大词，例如 free shipping、best seller、sale、hot、2024 新款等；禁止堆砌重复词。
 6. 总长度控制在 80-150 个字符，不要标点堆叠，不要 emoji。
-7. 节日词只在印花内容确实相关时才前置，否则不加。`
+7. 节日词只在印花内容确实相关时才前置，否则不加。
+8. 同时输出 8-12 个目标语种的搜索关键词，覆盖图案主题、风格、人群、场景，每个关键词不超过 4 个单词，不含禁用词。`
 
   const content: Array<{ type: "text"; text: string } | { type: "image"; image: Buffer }> = [
     {
@@ -70,5 +74,6 @@ ${bankAsText(bank)}
     messages: [{ role: "user", content }],
     output: Output.object({ schema: titleSchema }),
   })
-  return { ...output, title: stripBanned(output.title, bank.banned) }
+  const keywords = output.keywords.map((k) => stripBanned(k, bank.banned).trim()).filter(Boolean)
+  return { ...output, keywords, title: stripBanned(output.title, bank.banned) }
 }

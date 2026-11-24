@@ -25,6 +25,7 @@ export type Product = {
   new_title: string | null
   new_title_zh: string | null
   title_lang: string | null
+  keywords: string | null
   pipeline_error: string | null
   created_by: string | null
   created_at: string
@@ -152,6 +153,11 @@ function open(): DatabaseSync {
       // column already exists
     }
   }
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN keywords TEXT")
+  } catch {
+    // column already exists
+  }
   return db
 }
 
@@ -174,6 +180,7 @@ export function setSetting(key: string, value: string) {
 }
 
 export type Settings = {
+  autoCut: boolean
   autoTitle: boolean
   autoModel: boolean
   langMode: "site" | "fixed"
@@ -182,6 +189,7 @@ export type Settings = {
 
 export function getSettings(): Settings {
   return {
+    autoCut: getSetting("autoCut", "1") === "1",
     autoTitle: getSetting("autoTitle", "1") === "1",
     autoModel: getSetting("autoModel", "1") === "1",
     langMode: getSetting("langMode", "site") === "fixed" ? "fixed" : "site",

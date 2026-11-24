@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { db, getProduct, updateProduct } from "@/lib/db"
+import { getProduct, updateProduct } from "@/lib/db"
+import { deleteProducts } from "@/lib/library"
 
 export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id)
@@ -21,6 +22,6 @@ export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }>
 
 export async function DELETE(_req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id)
-  db().prepare("DELETE FROM products WHERE id = ?").run(id)
+  await deleteProducts({ ids: [id] })
   return NextResponse.json({ ok: true })
 }

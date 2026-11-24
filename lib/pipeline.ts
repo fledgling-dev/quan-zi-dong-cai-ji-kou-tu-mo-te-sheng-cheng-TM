@@ -45,6 +45,7 @@ export async function runTitle(id: number, langOverride?: string) {
     new_title: r.title.trim(),
     new_title_zh: r.titleZh.trim(),
     title_lang: lang,
+    keywords: r.keywords.join("\n"),
     pipeline_error: null,
   })
 }
@@ -53,7 +54,7 @@ export async function runTitle(id: number, langOverride?: string) {
 export async function runAfterCut(id: number) {
   const s = getSettings()
   try {
-    await runTone(id)
+    if (!getProduct(id)?.print_tone) await runTone(id)
     if (s.autoTitle) await runTitle(id)
     if (s.autoModel) await runModel(id)
   } catch (e) {

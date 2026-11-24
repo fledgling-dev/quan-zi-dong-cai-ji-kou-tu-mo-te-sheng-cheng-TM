@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import useSWR from "swr"
+import { Button } from "@/components/ui/button"
 import { call, fetcher, LANGS, type Overview } from "./api"
 import { AddProduct } from "./add-product"
 import { CollectorControl, CollectorData } from "./collector-control"
@@ -27,7 +28,15 @@ const TABS: { id: Tab; label: string }[] = [
 
 export function Console() {
   const [tab, setTab] = useState<Tab>("products")
+  const [selected, setSelected] = useState<Set<number>>(new Set())
   const { data, mutate } = useSWR<Overview>("/api/products", fetcher, { refreshInterval: 3000 })
+
+  async function removeProducts(scope: { ids?: number[]; status?: "failed" | "all" }, question: string) {
+    if (!confirm(question)) return
+    await call("/api/products", "DELETE", scope)
+    setSelected(new Set())
+    mutate()
+  }
 
   if (!data) {
     return <p className="py-24 text-center text-sm text-muted-foreground">加载中…</p>
@@ -75,6 +84,14 @@ export function Console() {
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
+                checked={settings.autoCut}
+                onChange={(e) => saveSettings({ autoCut: e.target.checked })}
+              />
+              采集入库后自动抠图
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
                 checked={settings.autoTitle}
                 onChange={(e) => saveSettings({ autoTitle: e.target.checked })}
               />
@@ -118,11 +135,62 @@ export function Console() {
               还没有商品。用采集脚本从 Temu / 亚马逊发送，或在上方手动添加。
             </p>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {products.map((p) => (
-                <ProductCard key={p.id} product={p} models={blankModels} onChange={() => mutate()} />
-              ))}
-            </div>
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={selected.size > 0 && selected.size === products.length}
+                    onChange={(e) => setSelected(e.target.checked ? new Set(products.map((p) => p.id)) : new Set())}
+                  />
+                  全选（已选 {selected.size}）
+                </label>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="text-destructive"
+                  disabled={selected.size === 0}
+                  onClick={() => removeProducts({ ids: [...selected] }, `确定删除选中的 ${selected.size} 条商品？`)}
+                >
+                  删除选中
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={!products.some((p) => p.cut_status === "failed")}
+                  onClick={() => removeProducts({ status: "failed" }, "确定清理所有抠图失败的商品？")}
+                >
+                  清理失败项
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-destructive"
+                  onClick={() => removeProducts({ status: "all" }, `确定清空整个商品库（${products.length} 条）？`)}
+                >
+                  清空商品库
+                </Button>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {products.map((p) => (
+                  <ProductCard
+                    key={p.id}
+                    product={p}
+                    models={blankModels}
+                    selected={selected.has(p.id)}
+                    onSelect={(checked) =>
+                      setSelected((prev) => {
+                        const next = new Set(prev)
+                        if (checked) next.add(p.id)
+                        else next.delete(p.id)
+                        return next
+                      })
+                    }
+                    onChange={() => mutate()}
+                  />
+                ))}
+              </div>
+            </>
           )}
         </>
       )}

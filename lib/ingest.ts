@@ -1,3 +1,4 @@
+import { kickAuto } from "./auto"
 import { db, getAccessKey, now, updateProduct } from "./db"
 import { langFromSite } from "./config"
 import { extFromType, saveFile } from "./files"
@@ -81,5 +82,6 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
     lang,
     ...(created ? {} : { cut_status: "pending", cut_error: null }),
   })
+  kickAuto()
   return { id, created }
 }

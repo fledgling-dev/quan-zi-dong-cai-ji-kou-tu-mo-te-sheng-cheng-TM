@@ -35,16 +35,28 @@ function Thumb({ src, label, checker }: { src: string | null; label: string; che
 export function ProductCard({
   product: p,
   models,
+  selected,
+  onSelect,
   onChange,
 }: {
   product: Product
   models: BlankModel[]
+  selected: boolean
+  onSelect: (checked: boolean) => void
   onChange: () => void
 }) {
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [title, setTitle] = useState(p.new_title ?? "")
   const [lastSynced, setLastSynced] = useState(p.new_title ?? "")
+  const [keywords, setKeywords] = useState(p.keywords ?? "")
+  const [lastKeywords, setLastKeywords] = useState(p.keywords ?? "")
+  const [copied, setCopied] = useState(false)
+
+  if ((p.keywords ?? "") !== lastKeywords) {
+    setLastKeywords(p.keywords ?? "")
+    setKeywords(p.keywords ?? "")
+  }
 
   // Pick up a title generated on the server while the user is not editing.
   if ((p.new_title ?? "") !== lastSynced) {
@@ -74,8 +86,17 @@ export function ProductCard({
   const message = error || p.pipeline_error || p.cut_error
 
   return (
-    <article className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
+    <article
+      className={`flex flex-col gap-4 rounded-xl border bg-card p-4 ${selected ? "border-primary ring-1 ring-primary" : "border-border"}`}
+    >
       <header className="flex flex-wrap items-center gap-2 text-xs">
+        <input
+          type="checkbox"
+          checked={selected}
+          onChange={(e) => onSelect(e.target.checked)}
+          aria-label={`选择商品 ${p.id}`}
+          className="size-4"
+        />
         <span className="rounded-md bg-secondary px-2 py-1 font-medium">{p.site}</span>
         <span
           className={`rounded-md px-2 py-1 font-medium ${
@@ -136,6 +157,35 @@ export function ProductCard({
           <span>{title.length} 字符</span>
           {p.design_desc && <span className="truncate pl-3">识别：{p.design_desc}</span>}
         </div>
+      </div>
+
+      <div className="flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor={`kw-${p.id}`} className="text-xs text-muted-foreground">
+            关键词（每行一个）
+          </label>
+          <button
+            type="button"
+            disabled={!keywords}
+            onClick={async () => {
+              await navigator.clipboard.writeText(keywords.split("\n").filter(Boolean).join(", "))
+              setCopied(true)
+              setTimeout(() => setCopied(false), 1500)
+            }}
+            className="text-xs text-muted-foreground underline-offset-2 hover:underline disabled:opacity-40"
+          >
+            {copied ? "已复制" : "复制"}
+          </button>
+        </div>
+        <textarea
+          id={`kw-${p.id}`}
+          value={keywords}
+          onChange={(e) => setKeywords(e.target.value)}
+          onBlur={() => keywords !== (p.keywords ?? "") && patch({ keywords })}
+          rows={3}
+          placeholder="生成标题时同步产出"
+          className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        />
       </div>
 
       {message && (
