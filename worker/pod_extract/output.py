@@ -18,7 +18,21 @@ class OutputOptions:
     canvas_h: int = 5400
     align: str = "center"  # center 居中 / top 顶部居中
     padding: int = 20
+    fill: str = "shirt"  # shirt 四周按衣服底色（黑T留黑、白T留白） / transparent 透明
     dpi: int = 300
+
+
+def _flatten(rgba: np.ndarray, shirt: str, fill: str) -> np.ndarray:
+    """把透明部分铺成衣服底色：黑T的印花四周是黑色，白T的是白色。"""
+    if fill != "shirt" or shirt not in ("black", "white"):
+        return rgba
+    base = 0.0 if shirt == "black" else 255.0
+    a = rgba[..., 3:4].astype(np.float32) / 255.0
+    rgb = rgba[..., :3].astype(np.float32) * a + base * (1.0 - a)
+    out = np.empty_like(rgba)
+    out[..., :3] = np.clip(rgb + 0.5, 0, 255).astype(np.uint8)
+    out[..., 3] = 255
+    return out
 
 
 def _resize_premultiplied(rgba: np.ndarray, w: int, h: int) -> np.ndarray:
@@ -33,7 +47,7 @@ def _resize_premultiplied(rgba: np.ndarray, w: int, h: int) -> np.ndarray:
     return np.concatenate([np.clip(color, 0, 255), out[..., 3:4]], axis=2).astype(np.uint8)
 
 
-def finalize(rgba: np.ndarray, opts: OutputOptions) -> np.ndarray:
+def finalize(rgba: np.ndarray, opts: OutputOptions, shirt: str = "") -> np.ndarray:
     ys, xs = np.nonzero(rgba[..., 3] > 8)
     if ys.size == 0:
         raise ValueError("没有可导出的印花")
@@ -45,7 +59,7 @@ def finalize(rgba: np.ndarray, opts: OutputOptions) -> np.ndarray:
 
     if opts.size_mode == "long" and opts.long_side > 0:
         scale = opts.long_side / max(h, w)
-        return _resize_premultiplied(art, max(1, round(w * scale)), max(1, round(h * scale)))
+        return _flatten(_resize_premultiplied(art, max(1, round(w * scale)), max(1, round(h * scale))), shirt, opts.fill)
 
     if opts.size_mode == "canvas" and opts.canvas_w > 0 and opts.canvas_h > 0:
         scale = min(opts.canvas_w / w, opts.canvas_h / h)
@@ -55,9 +69,9 @@ def finalize(rgba: np.ndarray, opts: OutputOptions) -> np.ndarray:
         x = (opts.canvas_w - nw) // 2
         y = 0 if opts.align == "top" else (opts.canvas_h - nh) // 2
         canvas[y : y + nh, x : x + nw] = art
-        return canvas
+        return _flatten(canvas, shirt, opts.fill)
 
-    return art
+    return _flatten(art, shirt, opts.fill)
 
 
 def save_png(rgba: np.ndarray, path: str, dpi: int) -> None:

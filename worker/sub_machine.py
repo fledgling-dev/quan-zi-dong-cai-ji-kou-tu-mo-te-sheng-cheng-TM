@@ -63,13 +63,16 @@ def parse_args() -> argparse.Namespace:
     g.add_argument("--long-side", type=int, default=4500)
     g.add_argument("--canvas", default="4500x5400", help="画布宽x高，默认 4500x5400")
     g.add_argument("--align", choices=["center", "top"], default="center", help="画布内对齐方式")
-    g.add_argument("--padding", type=int, default=20, help="印花四周保留的透明边距（像素）")
+    g.add_argument("--padding", type=int, default=20, help="印花四周保留的边距（像素）")
+    g.add_argument("--fill", choices=["shirt", "transparent"], default="shirt",
+                   help="shirt 四周按衣服底色（黑T留黑、白T留白，默认）；transparent 四周透明")
     return p.parse_args()
 
 
 def build_options(
     *, mode="auto", shirt="auto", sensitivity=50, feather=5, keep_all=False, keep_small=False, knockout=False,
     threshold=0.8, verify=True, size="crop", long_side=4500, canvas="4500x5400", align="center", padding=20,
+    fill="shirt",
 ) -> JobOptions:
     try:
         cw, ch = (int(v) for v in str(canvas).lower().split("x"))
@@ -94,6 +97,7 @@ def build_options(
             canvas_h=ch,
             align=align if align in ("center", "top") else "center",
             padding=int(padding),
+            fill=fill if fill in ("shirt", "transparent") else "shirt",
         ),
     )
 
@@ -102,7 +106,7 @@ def options_from_args(a: argparse.Namespace) -> JobOptions:
     return build_options(
         mode=a.mode, shirt=a.shirt, sensitivity=a.sensitivity, feather=a.feather, keep_all=a.keep_all_regions,
         keep_small=a.keep_small, knockout=a.knockout_fabric, threshold=a.threshold, verify=not a.no_verify,
-        size=a.size, long_side=a.long_side, canvas=a.canvas, align=a.align, padding=a.padding,
+        size=a.size, long_side=a.long_side, canvas=a.canvas, align=a.align, padding=a.padding, fill=a.fill,
     )
 
 
@@ -119,7 +123,7 @@ def options_from_query(q: dict) -> JobOptions:
         feather=int(one("feather", "5") or 5), keep_all=flag("keepAll"), keep_small=flag("keepSmall"),
         knockout=flag("knockout"), threshold=float(one("threshold", "0.8") or 0.8), verify=flag("verify", True),
         size=one("size", "crop"), long_side=int(one("longSide", "4500") or 4500), canvas=one("canvas", "4500x5400"),
-        align=one("align", "center"), padding=int(one("padding", "20") or 20),
+        align=one("align", "center"), padding=int(one("padding", "20") or 20), fill=one("fill", "shirt"),
     )
 
 

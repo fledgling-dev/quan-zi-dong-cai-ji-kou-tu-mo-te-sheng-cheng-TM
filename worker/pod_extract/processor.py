@@ -200,7 +200,7 @@ class Processor:
                             ai.confidence = min(ai.confidence, 0.4)
 
         assert chosen is not None
-        final = finalize(chosen.rgba, opts.output)
+        final = finalize(chosen.rgba, opts.output, chosen.shirt_color)
         return JobResult(
             png=encode_png(final, opts.output.dpi),
             method=method,

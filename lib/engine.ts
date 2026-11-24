@@ -19,6 +19,7 @@ export type MattingPrefs = {
   canvas: string
   align: "center" | "top"
   padding: number
+  fill: "shirt" | "transparent"
 }
 
 export const DEFAULT_MATTING_PREFS: MattingPrefs = {
@@ -35,6 +36,7 @@ export const DEFAULT_MATTING_PREFS: MattingPrefs = {
   canvas: "4500x5400",
   align: "center",
   padding: 20,
+  fill: "shirt",
 }
 
 export function getMattingConfig() {
@@ -94,6 +96,7 @@ export function prefsToQuery(p: MattingPrefs): string {
     canvas: p.canvas,
     align: p.align,
     padding: String(p.padding),
+    fill: p.fill,
   })
   return q.toString()
 }

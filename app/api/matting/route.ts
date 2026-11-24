@@ -26,6 +26,7 @@ export async function POST(req: Request) {
     canvas: q.get("canvas") || saved.canvas,
     align: (q.get("align") as MattingPrefs["align"]) || saved.align,
     padding: num("padding", saved.padding),
+    fill: q.get("fill") === "transparent" ? "transparent" : q.get("fill") === "shirt" ? "shirt" : saved.fill,
   }
   const image = Buffer.from(await req.arrayBuffer())
   if (image.length < 100) return NextResponse.json({ error: "图片为空" }, { status: 400 })
