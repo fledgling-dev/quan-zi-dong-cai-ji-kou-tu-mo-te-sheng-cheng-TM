@@ -1,6 +1,6 @@
 import { generateImage } from "ai"
 import sharp from "sharp"
-import { IMAGE_MODEL } from "./config"
+import { explainAiError, imageModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Tone } from "./db"
 import { readFileRel, saveFile } from "./files"
 
@@ -50,11 +50,16 @@ function modelPrompt(tone: Tone, index: number): string {
 
 export async function generateBlankModel(tone: Tone): Promise<BlankModel> {
   const count = (db().prepare("SELECT COUNT(*) AS c FROM blank_models WHERE tone = ?").get(tone) as { c: number }).c
-  const { image } = await generateImage({
-    model: IMAGE_MODEL,
-    prompt: modelPrompt(tone, count),
-    aspectRatio: "3:4",
-  })
+  let image
+  try {
+    ;({ image } = await generateImage({
+      model: imageModel(),
+      prompt: modelPrompt(tone, count),
+      aspectRatio: "3:4",
+    }))
+  } catch (e) {
+    throw explainAiError(e)
+  }
   const buffer = await sharp(Buffer.from(image.uint8Array)).jpeg({ quality: 92 }).toBuffer()
   const info = db()
     .prepare("INSERT INTO blank_models (tone, image, created_at) VALUES (?, '', ?)")
