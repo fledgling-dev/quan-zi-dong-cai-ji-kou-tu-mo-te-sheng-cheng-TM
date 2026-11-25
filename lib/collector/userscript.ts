@@ -269,7 +269,7 @@ const COLLECTOR_BODY = String.raw`
 
   var DEFAULTS = {
     useAi: true, gemKey: '', gemModel: 'gemini-4-hydrogen', gemBase: '',
-    minSales: 20, target: 60, maxPages: 5, botRetries: 2, botWait: 5, blackOnly: true, pixelCheck: true, darkMin: 40, gender: 'men',
+    minSales: 20, target: 60, maxPages: 5, badRunMax: 10, botRetries: 2, botWait: 5, blackOnly: true, pixelCheck: true, darkMin: 40, gender: 'men',
     enterStore: false, storeCount: 3, storeTarget: 30,
     handoff: 'host', clickGap: 3, saveOriginal: false, aiCheck: true, aiVision: true,
     skipWords: DEFAULT_SKIP.join('，'), removeWords: DEFAULT_REMOVE.join('，'), mustWords: '', maxSales: 0,
@@ -1369,6 +1369,7 @@ const COLLECTOR_BODY = String.raw`
     pushRecord(recOf(item, '跳过', reason));
     stats.skipped++;
     bump('skipped', null, reason);
+    if (item.ctx && item.ctx.task) item.ctx.task.badRun = (item.ctx.task.badRun || 0) + 1;
     log('跳过 ' + item.goodsId + '：' + reason);
     markCard(liveCard(item), 'bad', '不采：' + reason.slice(0, 40));
   }
@@ -1462,6 +1463,7 @@ const COLLECTOR_BODY = String.raw`
         if (await processItem(item)) {
           stats.saved++; item.ctx.saved++;
           item.ctx.task.carry = item.ctx.saved;
+          item.ctx.task.badRun = 0;
           if (item.ctx.job) {
             var ck = colorKey(item.ctx.task);
             if (ck) { item.ctx.job.colorSaved = item.ctx.job.colorSaved || {}; item.ctx.job.colorSaved[ck] = (item.ctx.job.colorSaved[ck] || 0) + 1; }
@@ -1755,6 +1757,11 @@ const COLLECTOR_BODY = String.raw`
     var idle = 0, t = ctx.task;
     refreshSets();
     while (running && ctx.saved < ctx.target && !capReached()) {
+      if (cfg.badRunMax > 0 && (t.badRun || 0) >= cfg.badRunMax) {
+        ctx.backlog.length = 0; queue.length = 0;
+        log('「' + (t.keyword || ctx.label) + '」连续 ' + t.badRun + ' 个商品都不可用，换下一个关键词（本次已保存 ' + ctx.saved + ' 个）', true);
+        break;
+      }
       if (botWall() && !(await waitBotWall())) break;
       fill(ctx);
       if (ctx.backlog.length) { await sleep(800); continue; }
@@ -1812,7 +1819,7 @@ const COLLECTOR_BODY = String.raw`
   }
 
   // ---------- multi-page job (survives page navigation, across platforms) ----------
-  var SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '6.46.0';
+  var SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '6.47.0';
   var JOB_VERSION = 4;
   function getJob() { return GM_getValue('job', null); }
   function setJob(j) { GM_setValue('job', j); }
@@ -2591,6 +2598,7 @@ const COLLECTOR_BODY = String.raw`
           row(field('卖', '<select data-k="gender" style="' + inputCss + '"><option value="men">男装</option><option value="women">女装</option></select>'), field('进店数量', input('storeCount', 'type="number" min="0"'))) +
           row(field('每家店采集', input('storeTarget', 'type="number" min="1"')), field('最多翻页', input('maxPages', 'type="number" min="1"'))) +
           row(field('反爬失败几次就换站', input('botRetries', 'type="number" min="1"')), field('每次等人工验证(分钟)', input('botWait', 'type="number" min="1"'))) +
+          row(field('连续几个不可用就换词（0=不限）', input('badRunMax', 'type="number" min="0"')), '') +
           check('userFirst', '把我当前搜索框里的关键词排在第一个（也会先重新搜索再采）') +
           check('enterStore', '高销量商品自动进店铺采集，采完退出店铺继续') +
           row(field('进店销量门槛（≥）', input('storeMinSales', 'type="number" min="0"')), '<span style="flex:1"></span>') +
@@ -2817,7 +2825,7 @@ const COLLECTOR_BODY = String.raw`
       if (k === 'schedule') log(v ? '定时开工：' + v : '已关闭定时开工');
     };
   });
-  ['minSales', 'target', 'maxPages', 'botRetries', 'botWait', 'storeCount', 'storeTarget', 'darkMin', 'clickGap', 'dailyCap', 'restEvery', 'restMin', 'storeMinSales', 'blackCount', 'whiteCount', 'lightMin', 'printMin', 'maxSales'].forEach(function (k) {
+  ['minSales', 'target', 'maxPages', 'badRunMax', 'botRetries', 'botWait', 'storeCount', 'storeTarget', 'darkMin', 'clickGap', 'dailyCap', 'restEvery', 'restMin', 'storeMinSales', 'blackCount', 'whiteCount', 'lightMin', 'printMin', 'maxSales'].forEach(function (k) {
     $(k).value = cfg[k];
     $(k).onchange = function () { var v = parseInt($(k).value, 10); cfg[k] = isFinite(v) && v >= 0 ? v : DEFAULTS[k]; $(k).value = cfg[k]; save(); render(); };
   });
@@ -3200,7 +3208,7 @@ export function buildUserscript(hostUrl: string, hostKey: string) {
     '// ==UserScript==',
     '// @name         Temu 爆款图案采集 → 灵图',
     '// @namespace    temu-lingtu-collector',
-    '// @version      6.46.0',
+    '// @version      6.47.0',
     '// @description  多平台（Temu / SHEIN / Etsy / Amazon / Shopee / Lazada / 速卖通）多国家筛选高销量黑色 T 恤，Gemini审核违规/IP/双面/满印，通过的自动点灵图插件「采集并同步」',
     ...matches.map((m) => '// @match        ' + m),
     '// @include      /^https?:\\/\\/([^/]+\\.)?shein\\.[a-z.]+\\/.*$/',
