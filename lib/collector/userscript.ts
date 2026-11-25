@@ -933,7 +933,7 @@ const COLLECTOR_BODY = String.raw`
       var err = json && (json.error || (Array.isArray(json) && json[0] && json[0].error));
       if (r.status >= 400 || !json || !json.choices) {
         var emsg = (err && err.message) || ('HTTP ' + r.status);
-        if (/location is not supported/i.test(emsg)) emsg += '（当前网络所在地区不支持 Gemini：请打开代理软件并设为「全局」，或在「AI/去重」里填写「Gemini 接口地址」）';
+        if (/location is not supported/i.test(emsg)) emsg += '（当前出口地区不支持 Gemini：香港和中国大陆节点都不行，请把代理节点换成美国 / 日本 / 新加坡并设为「全局」；或在「AI/去重」里填写「Gemini 接口地址」）';
         throw new Error('Gemini 接口出错：' + emsg);
       }
       var text = (json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '';
@@ -2660,7 +2660,7 @@ const COLLECTOR_BODY = String.raw`
           field('Gemini API Key（Google AI Studio）', input('gemKey', 'type="password"')) +
           field('模型 / 接入点 ID', input('gemModel')) +
           field('Gemini 接口地址（可选）', input('gemBase', 'placeholder="留空 = 官方地址"')) +
-          hint('提示「User location is not supported」说明当前网络所在地区不能用 Gemini：先打开代理软件并设为全局模式；或者填一个可用的中转地址（形如 https://你的中转/v1beta/openai，不要带 /chat/completions）。') +
+          hint('提示「User location is not supported」说明当前出口地区不能用 Gemini（香港、中国大陆节点都不支持）：请把代理节点换成美国 / 日本 / 新加坡，并设为全局模式；或者填一个可用的中转地址（形如 https://你的中转/v1beta/openai，不要带 /chat/completions）。') +
           hint('在 aistudio.google.com/apikey 免费创建 Key。模型推荐 gemini-4-hydrogen（准）；想更省钱可填 gemini-3.5-flash-lite。画图/语音/视频模型不能用，填了会自动改回。') +
           check('aiCheck', '用Gemini审核每个商品（违规 / IP 侵权）') +
           check('aiVision', '审核时看图（双面 / 满印 / 颜色）') +
