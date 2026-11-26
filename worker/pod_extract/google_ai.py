@@ -17,7 +17,7 @@ SUPPORTED_RATIOS = {
 
 KEY_COLORS = {"magenta": "#FF00FF", "green": "#00FF00", "blue": "#0000FF"}
 
-DEFAULT_MODEL = "gemini-2.5-flash-image"
+DEFAULT_MODEL = "gemini-3.1-flash-image"
 
 
 def build_cutout_prompt(shirt: str, key: str, strict: bool = False) -> str:

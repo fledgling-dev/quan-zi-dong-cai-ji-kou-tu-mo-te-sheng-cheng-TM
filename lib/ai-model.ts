@@ -7,8 +7,8 @@ import { getMattingConfig } from "./engine"
 type TextModel = Parameters<typeof generateText>[0]["model"]
 type ImageModel = Parameters<typeof generateImage>[0]["model"]
 
-const GOOGLE_TEXT_MODEL = process.env.POD_GOOGLE_TEXT_MODEL || "gemini-2.5-flash"
-const GOOGLE_IMAGE_MODEL = process.env.POD_GOOGLE_IMAGE_MODEL || "gemini-2.5-flash-image"
+const GOOGLE_TEXT_MODEL = process.env.POD_GOOGLE_TEXT_MODEL || "gemini-3.6-flash"
+const GOOGLE_IMAGE_MODEL = process.env.POD_GOOGLE_IMAGE_MODEL || "gemini-3.1-flash-image"
 
 function normalizeProxy(raw: string): string {
   const v = raw.trim()

@@ -64,20 +64,24 @@ export async function extractInk(png: Buffer): Promise<Buffer> {
       const r = data[i]
       const g = data[i + 1]
       const b = data[i + 2]
+      // Colour is un-blended with the very same alpha it is written with, so laying the ink back over a pure
+      // white/black tee reproduces the original pixel instead of boosting its brightness.
       if (paper === "white") {
         const d = (255 - Math.min(r, g, b)) / 255
-        const k = Math.max(d, 0.2)
-        out[i] = Math.round(Math.max(0, Math.min(255, (r - 255 * (1 - k)) / k)))
-        out[i + 1] = Math.round(Math.max(0, Math.min(255, (g - 255 * (1 - k)) / k)))
-        out[i + 2] = Math.round(Math.max(0, Math.min(255, (b - 255 * (1 - k)) / k)))
-        out[i + 3] = Math.round(clamp01((d - 0.06) / 0.22) * (data[i + 3] / 255) * 255)
+        const a = clamp01((d - 0.06) / 0.22)
+        const k = Math.max(a, 0.08)
+        out[i] = Math.round(Math.max(0, Math.min(255, 255 - (255 - r) / k)))
+        out[i + 1] = Math.round(Math.max(0, Math.min(255, 255 - (255 - g) / k)))
+        out[i + 2] = Math.round(Math.max(0, Math.min(255, 255 - (255 - b) / k)))
+        out[i + 3] = Math.round(a * (data[i + 3] / 255) * 255)
       } else {
         const v = Math.max(r, g, b) / 255
-        const k = Math.max(v, 0.2)
+        const a = clamp01((v - 0.06) / 0.22)
+        const k = Math.max(a, 0.08)
         out[i] = Math.round(Math.min(255, r / k))
         out[i + 1] = Math.round(Math.min(255, g / k))
         out[i + 2] = Math.round(Math.min(255, b / k))
-        out[i + 3] = Math.round(clamp01((v - 0.06) / 0.22) * (data[i + 3] / 255) * 255)
+        out[i + 3] = Math.round(a * (data[i + 3] / 255) * 255)
       }
     }
   }
@@ -235,7 +239,9 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer): Promi
 
   const trimmed = await extractInk(printPng)
   const printW = Math.max(40, Math.round(blank.pw * W))
-  const resized = sharp(trimmed).resize({ width: printW, height: Math.round(H * 0.42), fit: "inside" })
+  const resized = sharp(trimmed)
+    .resize({ width: printW, height: Math.round(H * 0.42), fit: "inside", kernel: "lanczos3" })
+    .sharpen({ sigma: 0.7, m1: 0.8, m2: 1.4 })
   const { data: pr, info: pi } = await resized.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
   const left = Math.max(0, Math.min(W - pi.width, Math.round(blank.px * W - pi.width / 2)))
