@@ -42,7 +42,7 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
 
   const patch = (body: Record<string, unknown>) => call("/api/models", "PATCH", { id: m.id, ...body }).then(onChange)
   const savePos = () => patch({ px, py, pw })
-  const toneLabel = m.tone === "black" ? "黑 T 恤" : "白 T 恤"
+  const toneLabel = `${m.tone === "black" ? "黑 T 恤" : "白 T 恤"}${m.side === "back" ? "背面" : "正面"}`
 
   return (
     <div className={`flex flex-col gap-3 rounded-xl border border-border bg-card p-3 ${m.enabled ? "" : "opacity-60"}`}>
@@ -69,6 +69,15 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
         >
           <option value="black">黑 T 恤</option>
           <option value="white">白 T 恤</option>
+        </select>
+        <select
+          aria-label="拍摄面"
+          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+          value={m.side}
+          onChange={(e) => patch({ side: e.target.value })}
+        >
+          <option value="front">正面</option>
+          <option value="back">背面</option>
         </select>
         <span className="text-muted-foreground">已用 {m.uses} 次</span>
       </div>
@@ -111,13 +120,15 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
   const [filter, setFilter] = useState<"all" | "black" | "white">("all")
+  const [sideFilter, setSideFilter] = useState<"all" | "front" | "back">("all")
   const [uploadTone, setUploadTone] = useState<"auto" | "black" | "white">("auto")
+  const [uploadSide, setUploadSide] = useState<"front" | "back">("front")
   const [previewProduct, setPreviewProduct] = useState<number | null>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
   const importInput = useRef<HTMLInputElement>(null)
 
   const withPrint = products.filter((p) => p.print_image).slice(0, 40)
-  const shown = models.filter((m) => filter === "all" || m.tone === filter)
+  const shown = models.filter((m) => (filter === "all" || m.tone === filter) && (sideFilter === "all" || m.side === sideFilter))
 
   async function run(label: string, fn: () => Promise<string | void>) {
     setBusy(label)
@@ -134,12 +145,14 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
     }
   }
 
-  const generate = (tone: "black" | "white") => run(tone, () => call("/api/models", "POST", { tone }))
+  const generate = (tone: "black" | "white", side: "front" | "back" = "front") =>
+    run(`${tone}-${side}`, () => call("/api/models", "POST", { tone, side }))
 
   const upload = (files: FileList) =>
     run("upload", async () => {
       const form = new FormData()
       form.set("tone", uploadTone)
+      form.set("side", uploadSide)
       Array.from(files).forEach((f) => form.append("files", f))
       const res = await fetch("/api/models/upload", { method: "POST", body: form })
       const data = await res.json().catch(() => ({}))
@@ -168,17 +181,27 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
       </p>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3">
-        <Button disabled={!!busy} onClick={() => generate("black")}>
-          {busy === "black" ? "生成中（约 30 秒）…" : "AI 生成黑 T 模特"}
-        </Button>
-        <Button variant="outline" disabled={!!busy} onClick={() => generate("white")}>
-          {busy === "white" ? "生成中（约 30 秒）…" : "AI 生成白 T 模特"}
-        </Button>
+        {(
+          [
+            ["black", "front", "AI 生成黑 T 正面", true],
+            ["white", "front", "AI 生成白 T 正面", false],
+            ["black", "back", "AI 生成黑 T 背面", false],
+            ["white", "back", "AI 生成白 T 背面", false],
+          ] as const
+        ).map(([tone, side, label, primary]) => (
+          <Button key={`${tone}-${side}`} variant={primary ? "default" : "outline"} disabled={!!busy} onClick={() => generate(tone, side)}>
+            {busy === `${tone}-${side}` ? "生成中（约 30 秒）…" : label}
+          </Button>
+        ))}
         <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
         <select aria-label="上传的模特 T 恤颜色" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={uploadTone} onChange={(e) => setUploadTone(e.target.value as typeof uploadTone)}>
           <option value="auto">上传：自动判断颜色</option>
           <option value="black">上传：都是黑 T</option>
           <option value="white">上传：都是白 T</option>
+        </select>
+        <select aria-label="上传的模特拍摄面" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={uploadSide} onChange={(e) => setUploadSide(e.target.value as typeof uploadSide)}>
+          <option value="front">上传：正面照</option>
+          <option value="back">上传：背面照</option>
         </select>
         <input ref={uploadInput} type="file" accept="image/*" multiple hidden onChange={(e) => e.target.files?.length && upload(e.target.files)} />
         <Button variant="outline" disabled={!!busy} onClick={() => uploadInput.current?.click()}>
@@ -214,6 +237,25 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
             </button>
           ))}
         </nav>
+        <nav aria-label="按正反面筛选" className="flex rounded-lg bg-secondary p-1">
+          {(
+            [
+              ["all", "正反面"],
+              ["front", `正面 ${models.filter((m) => m.side === "front").length}`],
+              ["back", `背面 ${models.filter((m) => m.side === "back").length}`],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setSideFilter(id)}
+              aria-current={sideFilter === id ? "page" : undefined}
+              className={`rounded-md px-3 py-1 ${sideFilter === id ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
         <label className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
           试穿预览
           <select
@@ -243,11 +285,11 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
       )}
 
       {shown.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有模特，先生成或上传黑色和白色各一个。</p>
+        <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有模特，先生成或上传黑色和白色各一个（背面款的商品会自动生成背面模特）。</p>
       ) : (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
           {shown.map((m) => (
-            <ModelItem key={`${m.id}-${m.px}-${m.py}-${m.pw}-${m.tone}-${m.enabled}`} m={m} previewProduct={previewProduct} onChange={onChange} />
+            <ModelItem key={`${m.id}-${m.px}-${m.py}-${m.pw}-${m.tone}-${m.side}-${m.enabled}`} m={m} previewProduct={previewProduct} onChange={onChange} />
           ))}
         </div>
       )}

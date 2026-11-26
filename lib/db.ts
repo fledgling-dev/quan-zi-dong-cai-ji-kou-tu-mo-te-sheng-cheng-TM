@@ -4,6 +4,7 @@ import crypto from "node:crypto"
 import { DATA_DIR, DB_PATH, FILES_DIR } from "./config"
 
 export type Tone = "black" | "white"
+export type Side = "front" | "back"
 export type CutStatus = "pending" | "cutting" | "done" | "failed"
 
 export type Product = {
@@ -15,6 +16,7 @@ export type Product = {
   original_image: string | null
   print_image: string | null
   print_tone: Tone | null
+  print_side: Side | null
   cut_status: CutStatus
   cut_error: string | null
   cut_by: string | null
@@ -35,6 +37,7 @@ export type Product = {
 export type BlankModel = {
   id: number
   tone: Tone
+  side: Side
   image: string
   px: number
   py: number
@@ -146,6 +149,7 @@ function open(): DatabaseSync {
     "note TEXT NOT NULL DEFAULT ''",
     "enabled INTEGER NOT NULL DEFAULT 1",
     "source TEXT NOT NULL DEFAULT 'ai'",
+    "side TEXT NOT NULL DEFAULT 'front'",
   ]) {
     try {
       db.exec(`ALTER TABLE blank_models ADD COLUMN ${col}`)
@@ -155,6 +159,11 @@ function open(): DatabaseSync {
   }
   try {
     db.exec("ALTER TABLE products ADD COLUMN keywords TEXT")
+  } catch {
+    // column already exists
+  }
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN print_side TEXT")
   } catch {
     // column already exists
   }

@@ -1,5 +1,5 @@
-import { db, getProduct, getSettings, updateProduct, type Tone } from "./db"
-import { composeOnModel, detectTone, generateBlankModel, pickBlankModel } from "./compose"
+import { db, getProduct, getSettings, updateProduct, type Side, type Tone } from "./db"
+import { composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import { readFileRel, saveFile } from "./files"
 import { generateTitle } from "./titles"
 
@@ -20,13 +20,22 @@ export async function runTone(id: number): Promise<Tone> {
   return tone
 }
 
+export async function runSide(id: number): Promise<Side> {
+  const p = getProduct(id)
+  if (!p) throw new Error("商品不存在")
+  const side = p.original_image ? await detectSide(await readFileRel(p.original_image)) : "front"
+  updateProduct(id, { print_side: side })
+  return side
+}
+
 export async function runModel(id: number, opts: { modelId?: number | null } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   const tone = p.print_tone ?? (await runTone(id))
+  const side = p.print_side ?? (await runSide(id))
 
-  let blank = pickBlankModel(tone, opts.modelId)
-  if (!blank) blank = await generateBlankModel(tone)
+  let blank = pickBlankModel(tone, side, opts.modelId)
+  if (!blank) blank = await generateBlankModel(tone, side)
 
   const jpg = await composeOnModel(blank, await readFileRel(p.print_image))
   const rel = await saveFile("model", id, jpg, "jpg")

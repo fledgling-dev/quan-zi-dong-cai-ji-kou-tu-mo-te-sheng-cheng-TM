@@ -10,6 +10,7 @@ export const maxDuration = 120
 export async function POST(req: Request) {
   const form = await req.formData()
   const toneField = String(form.get("tone") || "auto")
+  const side = form.get("side") === "back" ? "back" : "front"
   const files = form.getAll("files").filter((f): f is File => f instanceof File)
   if (!files.length) return NextResponse.json({ error: "没有选择图片" }, { status: 400 })
   const added: number[] = []
@@ -23,8 +24,8 @@ export async function POST(req: Request) {
         .toBuffer()
       const tone = toneField === "black" || toneField === "white" ? toneField : await detectShirtTone(jpeg)
       const info = db()
-        .prepare("INSERT INTO blank_models (tone, image, name, source, created_at) VALUES (?, '', ?, 'upload', ?)")
-        .run(tone, file.name.replace(/\.[^.]+$/, "").slice(0, 40), now())
+        .prepare("INSERT INTO blank_models (tone, side, image, name, source, py, pw, created_at) VALUES (?, ?, '', ?, 'upload', ?, ?, ?)")
+        .run(tone, side, file.name.replace(/\.[^.]+$/, "").slice(0, 40), side === "back" ? 0.25 : 0.36, side === "back" ? 0.42 : 0.34, now())
       const id = Number(info.lastInsertRowid)
       db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(await saveFile("blank", id, jpeg, "jpg"), id)
       added.push(id)
