@@ -157,6 +157,8 @@ function open(): DatabaseSync {
       // column already exists
     }
   }
+  // 旧版默认的印花位置（顶部 0.36）会顶到领口，只迁移还停留在旧默认值的正面模特
+  db.exec("UPDATE blank_models SET py = 0.42, pw = 0.32 WHERE side = 'front' AND py = 0.36 AND pw = 0.34")
   try {
     db.exec("ALTER TABLE products ADD COLUMN keywords TEXT")
   } catch {

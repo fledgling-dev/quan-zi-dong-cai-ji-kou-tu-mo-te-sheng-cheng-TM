@@ -161,7 +161,7 @@ function modelPrompt(tone: Tone, side: Side, index: number): string {
 
 // Default print spot on a fresh model; chest for the front, between the shoulder blades for the back.
 const SPOT: Record<Side, { py: number; pw: number }> = {
-  front: { py: 0.36, pw: 0.34 },
+  front: { py: 0.42, pw: 0.32 },
   back: { py: 0.25, pw: 0.42 },
 }
 
@@ -240,7 +240,7 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer): Promi
   const trimmed = await extractInk(printPng)
   const printW = Math.max(40, Math.round(blank.pw * W))
   const resized = sharp(trimmed)
-    .resize({ width: printW, height: Math.round(H * 0.42), fit: "inside", kernel: "lanczos3" })
+    .resize({ width: printW, height: Math.round(H * (blank.side === "back" ? 0.42 : 0.3)), fit: "inside", kernel: "lanczos3" })
     .sharpen({ sigma: 0.7, m1: 0.8, m2: 1.4 })
   const { data: pr, info: pi } = await resized.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
