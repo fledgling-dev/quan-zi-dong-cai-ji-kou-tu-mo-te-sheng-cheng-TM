@@ -11,6 +11,7 @@ import { MattingTool } from "./matting-tool"
 import { ModelsPanel } from "./models-panel"
 import { ProductCard } from "./product-card"
 import { SetupPanel } from "./setup-panel"
+import { TemuExport } from "./temu-export"
 import { TitleBankPanel } from "./title-bank-panel"
 
 type Tab = "products" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
@@ -171,6 +172,7 @@ export function Console() {
                   清空商品库
                 </Button>
               </div>
+              <TemuExport selectedIds={[...selected]} total={products.length} />
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {products.map((p) => (
                   <ProductCard

@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs"
 import { getSetting, setSetting } from "./db"
 
 // The cutout engine is the Python sub machine started in "--serve" mode. The desktop app starts it and passes its address in POD_ENGINE_URL.
@@ -79,8 +80,21 @@ export async function engineHealth(): Promise<EngineHealth> {
     const data = await res.json()
     return { online: true, model: data.model, upgrade: data.upgrade, upgradeError: data.upgradeError }
   } catch {
-    return { online: false, error: "抠图引擎没有响应，可能还在启动" }
+    return { online: false, error: engineFailureReason() }
   }
+}
+
+// The desktop app writes the engine's output to engine.log; when the engine never answers, its last lines say why.
+function engineFailureReason(): string {
+  const logPath = process.env.POD_ENGINE_LOG
+  if (logPath && existsSync(logPath)) {
+    const tail = readFileSync(logPath, "utf8").trim().split(/\r?\n/).slice(-6).join(" / ").slice(-400)
+    if (/DLL load failed|MSVCP140|VCRUNTIME|0xc000007b|找不到指定的模块/i.test(tail)) {
+      return "抠图引擎启动失败：这台电脑缺少微软 VC++ 运行库，请安装 vc_redist.x64.exe（aka.ms/vs/17/release/vc_redist.x64.exe）后重启软件。" + tail
+    }
+    if (tail) return "抠图引擎启动失败：" + tail
+  }
+  return "抠图引擎没有响应，可能还在启动（首次启动约需 10–30 秒）；一直不行请查看 %APPDATA%\\MT采集器\\engine.log，或检查杀毒软件是否拦截了 engine 目录下的 python.exe"
 }
 
 export function prefsToQuery(p: MattingPrefs): string {
