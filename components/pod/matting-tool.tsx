@@ -49,6 +49,7 @@ function toQuery(p: MattingPrefs) {
     keepAll: p.keepAll ? "1" : "0",
     keepSmall: p.keepSmall ? "1" : "0",
     knockout: p.knockout ? "1" : "0",
+    complete: p.complete ? "1" : "0",
     threshold: String(p.threshold),
     size: p.size,
     longSide: String(p.longSide),
@@ -240,11 +241,6 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
                 <option value="ai">仅 Google AI</option>
               </select>
             </Field>
-            {prefs.mode === "auto" && (
-              <Field label={`本地可信度低于 ${Math.round(prefs.threshold * 100)}% 时改用 Google AI`}>
-                <input type="range" min={0.3} max={0.95} step={0.05} value={prefs.threshold} onChange={(e) => patch({ threshold: Number(e.target.value) })} />
-              </Field>
-            )}
             <Field label="衣服颜色">
               <select className={inputCls} value={prefs.shirt} onChange={(e) => patch({ shirt: e.target.value as MattingPrefs["shirt"] })}>
                 <option value="auto">自动识别</option>
@@ -262,6 +258,7 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
               [
                 ["keepAll", "保留衣服之外的区域（默认只取衣服上被包围的印花）"],
                 ["keepSmall", "保留领标、吊牌等小杂块"],
+                ["complete", "AI 补全：抠完后再让 Google AI 对照原图补上缺失部分（白T上的白色高光、额头、白字等，多调用一次）"],
                 ["knockout", "斑驳做旧印花：把露出的布料挖成透明（需要 Google AI）"],
               ] as const
             ).map(([key, label]) => (

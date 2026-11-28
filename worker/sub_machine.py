@@ -42,14 +42,15 @@ def parse_args() -> argparse.Namespace:
 
     g = p.add_argument_group("抠图设置")
     g.add_argument("--mode", choices=["auto", "local", "ai"], default="auto",
-                   help="auto 本地优先、可信度低时改用 Google AI（默认）；local 仅本地；ai 仅 Google AI")
+                   help="auto 填了 Key 就用 Google AI 抠图（默认，失败才用本地）；local 仅本地；ai 仅 Google AI")
     g.add_argument("--shirt", choices=["auto", "black", "white"], default="auto", help="衣服颜色，默认自动识别")
     g.add_argument("--sensitivity", type=int, default=50, help="灵敏度 0-100，越高越能抠出淡色细节，过高会带入褶皱")
     g.add_argument("--feather", type=int, default=5, help="边缘柔化 0-5")
     g.add_argument("--keep-all-regions", action="store_true", help="不限制只提取衣服上被包围的区域")
     g.add_argument("--keep-small", action="store_true", help="不去除领标、吊牌等小杂块")
     g.add_argument("--knockout-fabric", action="store_true", help="斑驳做旧印花：把露出的布料挖成透明（Google AI）")
-    g.add_argument("--threshold", type=float, default=0.8, help="本地可信度低于该值时自动改用 Google AI，默认 0.8")
+    g.add_argument("--threshold", type=float, default=0.8, help="（已不再使用，保留兼容）")
+    g.add_argument("--no-complete", action="store_true", help="AI 抠完后不再让 AI 对照原图补全缺失部分（更快、更省额度）")
     g.add_argument("--no-verify", action="store_true", help="不做 AI 结果与本地结果的对比校验")
 
     g = p.add_argument_group("Google AI")
@@ -71,7 +72,7 @@ def parse_args() -> argparse.Namespace:
 
 def build_options(
     *, mode="auto", shirt="auto", sensitivity=50, feather=5, keep_all=False, keep_small=False, knockout=False,
-    threshold=0.8, verify=True, size="crop", long_side=4500, canvas="4500x5400", align="center", padding=20,
+    threshold=0.8, verify=True, complete=True, size="crop", long_side=4500, canvas="4500x5400", align="center", padding=20,
     fill="shirt",
 ) -> JobOptions:
     try:
@@ -82,6 +83,7 @@ def build_options(
         mode=mode if mode in ("auto", "local", "ai") else "auto",
         threshold=threshold,
         verify_ai=verify,
+        complete=complete,
         extract=ExtractOptions(
             shirt_color=shirt if shirt in ("auto", "black", "white") else "auto",
             sensitivity=max(0, min(100, int(sensitivity))),
@@ -105,7 +107,7 @@ def build_options(
 def options_from_args(a: argparse.Namespace) -> JobOptions:
     return build_options(
         mode=a.mode, shirt=a.shirt, sensitivity=a.sensitivity, feather=a.feather, keep_all=a.keep_all_regions,
-        keep_small=a.keep_small, knockout=a.knockout_fabric, threshold=a.threshold, verify=not a.no_verify,
+        keep_small=a.keep_small, knockout=a.knockout_fabric, threshold=a.threshold, verify=not a.no_verify, complete=not a.no_complete,
         size=a.size, long_side=a.long_side, canvas=a.canvas, align=a.align, padding=a.padding, fill=a.fill,
     )
 
@@ -121,7 +123,7 @@ def options_from_query(q: dict) -> JobOptions:
     return build_options(
         mode=one("mode", "auto"), shirt=one("shirt", "auto"), sensitivity=int(one("sensitivity", "50") or 50),
         feather=int(one("feather", "5") or 5), keep_all=flag("keepAll"), keep_small=flag("keepSmall"),
-        knockout=flag("knockout"), threshold=float(one("threshold", "0.8") or 0.8), verify=flag("verify", True),
+        knockout=flag("knockout"), threshold=float(one("threshold", "0.8") or 0.8), verify=flag("verify", True), complete=flag("complete", True),
         size=one("size", "crop"), long_side=int(one("longSide", "4500") or 4500), canvas=one("canvas", "4500x5400"),
         align=one("align", "center"), padding=int(one("padding", "20") or 20), fill=one("fill", "shirt"),
     )
