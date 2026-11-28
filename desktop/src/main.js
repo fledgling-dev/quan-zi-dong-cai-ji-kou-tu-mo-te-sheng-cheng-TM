@@ -336,7 +336,9 @@ async function startHost() {
       PORT: String(port),
       HOSTNAME: '0.0.0.0',
       POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
-      ...(enginePort ? { POD_ENGINE_URL: 'http://127.0.0.1:' + enginePort } : {}),
+      ...(enginePort
+        ? { POD_ENGINE_URL: 'http://127.0.0.1:' + enginePort, POD_ENGINE_LOG: path.join(app.getPath('userData'), 'engine.log') }
+        : {}),
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
       ...(systemProxy ? { POD_SYSTEM_PROXY: systemProxy } : {}),
     },

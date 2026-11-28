@@ -65,6 +65,19 @@ if (process.platform === 'win32') {
     ],
     root,
   )
+  // onnxruntime needs MSVCP140*.dll, which a clean Windows without the VC++ redistributable does not have (the engine would crash on start).
+  const vcrt = join(work, 'vcrt')
+  run(
+    'uv',
+    [
+      'pip', 'install', '--python-platform', 'x86_64-pc-windows-msvc', '--python-version', '3.12',
+      '--only-binary', ':all:', '--link-mode', 'copy', '--target', vcrt, 'msvc-runtime',
+    ],
+    root,
+  )
+  for (const dll of readdirSync(vcrt)) {
+    if (/^(msvcp140|vcruntime140|concrt140|vcomp140)[\w]*\.dll$/i.test(dll)) cpSync(join(vcrt, dll), join(out, 'python', dll))
+  }
   writeFileSync(join(out, 'python', 'python312._pth'), 'python312.zip\n.\n..\\app\nLib\\site-packages\nimport site\n')
   cpSync(join(root, 'worker', 'pod_extract'), join(out, 'app', 'pod_extract'), { recursive: true })
   cpSync(join(root, 'worker', 'sub_machine.py'), join(out, 'app', 'sub_machine.py'))
