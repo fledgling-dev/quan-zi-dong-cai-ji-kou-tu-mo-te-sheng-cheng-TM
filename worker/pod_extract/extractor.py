@@ -521,8 +521,32 @@ def cutout_to_mask(img: np.ndarray, key_bgr: tuple[int, int, int]) -> np.ndarray
     return (np.clip((dist - lo) / (hi - lo), 0, 1) * 255).astype(np.uint8)
 
 
+def ink_missing(alpha: np.ndarray, ink: np.ndarray) -> float:
+    """本地算法认定的墨迹（深色/有色部分）里，有多大比例没被 AI 的结果覆盖，用来发现 AI 漏掉印花一块。"""
+    size = max(alpha.shape)
+    k = max(3, int(size * 0.006)) | 1
+    covered = cv2.dilate((alpha > 127).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
+    wanted = ink > 127
+    return float((wanted & ~covered).sum()) / max(float(wanted.sum()), 1.0)
+
+
+def _merge_ink(alpha: np.ndarray, hard: np.ndarray, ink: np.ndarray, size: int) -> np.ndarray:
+    """把本地识别到的墨迹并进 AI 结果（只在印花整体轮廓附近），保证任何一个实打实的墨点都不会丢。"""
+    k = max(9, int(size * 0.05)) | 1
+    pad = k
+    padded = cv2.copyMakeBorder(hard.astype(np.uint8), pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    closed = cv2.morphologyEx(padded, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))[pad:-pad, pad:-pad]
+    region = cv2.dilate(closed, np.ones((5, 5), np.uint8)) > 0
+    return np.maximum(alpha, (ink.astype(np.float32) / 255.0) * region)
+
+
 def apply_ai_mask(
-    bgr: np.ndarray, mask_gray: np.ndarray, shirt: str, opts: ExtractOptions, ref_alpha: np.ndarray | None = None
+    bgr: np.ndarray,
+    mask_gray: np.ndarray,
+    shirt: str,
+    opts: ExtractOptions,
+    ref_alpha: np.ndarray | None = None,
+    ink: np.ndarray | None = None,
 ) -> ExtractResult:
     """掩码分离法：AI 的结果只当轮廓遮罩，按原图尺寸 Lanczos 对齐后与原图 RGB 直接拼成 RGBA，颜色 100% 来自原图。"""
     h, w = bgr.shape[:2]
@@ -594,6 +618,9 @@ def apply_ai_mask(
         diff, _, _, _ = _soft_alpha(L, A, B, fabric, zone, opts.sensitivity, size)
         diff = np.clip(_guided_filter(gray, diff, radius, 1e-3), 0, 1)
         alpha = np.minimum(alpha, diff)
+
+    if ink is not None and ink.shape == alpha.shape:
+        alpha = _merge_ink(alpha, hard, ink, size)
 
     alpha[alpha < 0.04] = 0.0
     alpha[alpha > 0.96] = 1.0

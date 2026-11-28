@@ -20,6 +20,7 @@ export async function POST(req: Request) {
     keepAll: flag("keepAll", saved.keepAll),
     keepSmall: flag("keepSmall", saved.keepSmall),
     knockout: flag("knockout", saved.knockout),
+    complete: flag("complete", saved.complete),
     threshold: num("threshold", saved.threshold),
     size: (q.get("size") as MattingPrefs["size"]) || saved.size,
     longSide: num("longSide", saved.longSide),

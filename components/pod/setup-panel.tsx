@@ -61,7 +61,7 @@ export function SetupPanel({ devices, accessKey }: { devices: Device[]; accessKe
         <h3 className="pt-2 text-sm font-semibold">2. 分机：启动抠图程序</h3>
         <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
           在需要抠图的电脑上安装 Python 3.10+，下载并解压分机程序包，然后运行命令。可以同时开多台分机，任务自动分配，抠好的印花都会汇总到主机。
-          抠图算法与「Temu POD 印花提取」一致：本地 U2-Net 识别黑/白衣服并去褶皱、领标，本地可信度低于 80% 时自动改用 Google AI。
+          抠图算法与「Temu POD 印花提取」一致：填了 Google Key 就由 Google AI 图片模型抠图并补全白色部分，本地 U2-Net 负责识别黑/白衣服、对齐校对和兜底。
         </p>
         <a
           href="/api/worker/files/pod-worker.zip"

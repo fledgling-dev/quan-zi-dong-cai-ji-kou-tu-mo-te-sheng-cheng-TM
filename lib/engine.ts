@@ -13,6 +13,7 @@ export type MattingPrefs = {
   keepAll: boolean
   keepSmall: boolean
   knockout: boolean
+  complete: boolean
   threshold: number
   size: "crop" | "long" | "canvas"
   longSide: number
@@ -30,6 +31,7 @@ export const DEFAULT_MATTING_PREFS: MattingPrefs = {
   keepAll: false,
   keepSmall: false,
   knockout: false,
+  complete: true,
   threshold: 0.8,
   size: "crop",
   longSide: 4500,
@@ -90,6 +92,7 @@ export function prefsToQuery(p: MattingPrefs): string {
     keepAll: p.keepAll ? "1" : "0",
     keepSmall: p.keepSmall ? "1" : "0",
     knockout: p.knockout ? "1" : "0",
+    complete: p.complete ? "1" : "0",
     threshold: String(p.threshold),
     size: p.size,
     longSide: String(p.longSide),
