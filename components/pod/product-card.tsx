@@ -1,9 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import { Button, buttonVariants } from "@/components/ui/button"
+import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
 import { call, fileUrl, LANGS } from "./api"
+import { ImageLightbox, type LightboxImage } from "./image-lightbox"
 
 const CUT_LABEL: Record<Product["cut_status"], string> = {
   pending: "等待分机抠图",
@@ -12,12 +13,26 @@ const CUT_LABEL: Record<Product["cut_status"], string> = {
   failed: "抠图失败",
 }
 
-function Thumb({ src, label, checker }: { src: string | null; label: string; checker?: boolean }) {
+function Thumb({
+  src,
+  label,
+  checker,
+  onOpen,
+}: {
+  src: string | null
+  label: string
+  checker?: boolean
+  onOpen: () => void
+}) {
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-1.5">
       <span className="text-xs text-muted-foreground">{label}</span>
-      <div
-        className={`flex aspect-square items-center justify-center overflow-hidden rounded-md border border-border ${
+      <button
+        type="button"
+        disabled={!src}
+        onClick={onOpen}
+        aria-label={`放大查看${label}`}
+        className={`flex aspect-square items-center justify-center overflow-hidden rounded-md border border-border enabled:cursor-zoom-in enabled:hover:border-primary ${
           checker ? "bg-[repeating-conic-gradient(#e5e5e5_0%_25%,#fff_0%_50%)] bg-[length:16px_16px]" : "bg-muted"
         }`}
       >
@@ -27,10 +42,12 @@ function Thumb({ src, label, checker }: { src: string | null; label: string; che
         ) : (
           <span className="text-xs text-muted-foreground">暂无</span>
         )}
-      </div>
+      </button>
     </div>
   )
 }
+
+const extOf = (rel: string) => rel.split("?")[0].split(".").pop() || "png"
 
 export function ProductCard({
   product: p,
@@ -52,6 +69,32 @@ export function ProductCard({
   const [keywords, setKeywords] = useState(p.keywords ?? "")
   const [lastKeywords, setLastKeywords] = useState(p.keywords ?? "")
   const [copied, setCopied] = useState(false)
+  const [zoom, setZoom] = useState<number | null>(null)
+
+  const gallery: (LightboxImage & { rel: string; name: string })[] = [
+    { rel: p.original_image, label: "原主图", name: "原主图", checker: false },
+    { rel: p.print_image, label: "抠出的印花", name: "印花图", checker: true },
+    { rel: p.model_image, label: "欧美男模穿搭", name: "模特图", checker: false },
+  ].flatMap((g) => (g.rel ? [{ ...g, rel: g.rel, src: fileUrl(g.rel) ?? "" }] : []))
+
+  function openZoom(rel: string | null) {
+    const i = gallery.findIndex((g) => g.rel === rel)
+    if (i >= 0) setZoom(i)
+  }
+
+  // Saves the original photo, the print and the model photo together, one file each.
+  function downloadAll() {
+    gallery.forEach((g, i) => {
+      setTimeout(() => {
+        const a = document.createElement("a")
+        a.href = g.src
+        a.download = `${p.id}-${g.name}.${extOf(g.rel)}`
+        document.body.appendChild(a)
+        a.click()
+        a.remove()
+      }, i * 400)
+    })
+  }
 
   if ((p.keywords ?? "") !== lastKeywords) {
     setLastKeywords(p.keywords ?? "")
@@ -119,10 +162,13 @@ export function ProductCard({
       </header>
 
       <div className="flex gap-3">
-        <Thumb src={fileUrl(p.original_image)} label="原主图" />
-        <Thumb src={fileUrl(p.print_image)} label="抠出的印花" checker />
-        <Thumb src={fileUrl(p.model_image)} label="欧美男模穿搭" />
+        <Thumb src={fileUrl(p.original_image)} label="原主图" onOpen={() => openZoom(p.original_image)} />
+        <Thumb src={fileUrl(p.print_image)} label="抠出的印花" checker onOpen={() => openZoom(p.print_image)} />
+        <Thumb src={fileUrl(p.model_image)} label="欧美男模穿搭" onOpen={() => openZoom(p.model_image)} />
       </div>
+      {zoom !== null && gallery[zoom] && (
+        <ImageLightbox images={gallery} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
+      )}
 
       <div className="flex flex-col gap-1">
         <span className="text-xs text-muted-foreground">原标题</span>
@@ -246,15 +292,27 @@ export function ProductCard({
         <Button size="sm" disabled={!!busy || !p.print_image} onClick={() => run("all", { lang: p.lang, modelId: p.model_id })}>
           {busy === "all" ? "处理中…" : "全部重跑"}
         </Button>
-        {p.model_image && (
-          <a
-            href={fileUrl(p.model_image) ?? "#"}
-            download={`model-${p.id}.png`}
-            className={buttonVariants({ size: "sm", variant: "ghost" })}
-          >
-            下载模特图
-          </a>
-        )}
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!!busy || !p.print_image}
+          title="印花被裁掉或不完整时，让谷歌图片模型按原图补全修复"
+          onClick={() => run("print-repair")}
+        >
+          {busy === "print-repair" ? "AI 修复中…" : "AI 修复印花"}
+        </Button>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!!busy || !p.print_image}
+          title="让谷歌图片模型以这个印花为灵感，重绘一个全新的版本"
+          onClick={() => run("print-remix", { lang: p.lang })}
+        >
+          {busy === "print-remix" ? "AI 二创中…" : "AI 二次创作"}
+        </Button>
+        <Button size="sm" variant="ghost" disabled={gallery.length === 0} onClick={downloadAll}>
+          一键下载（{gallery.length}）
+        </Button>
         <Button
           size="sm"
           variant="ghost"
