@@ -1,7 +1,7 @@
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import sharp from "sharp"
-import { TEXT_MODEL } from "./config"
+import { explainAiError, textModel } from "./ai-model"
 import { readFileRel } from "./files"
 import type { Product } from "./db"
 import { getTitleBank, stripBanned, type TitleBank } from "./title-bank"
@@ -68,12 +68,17 @@ ${bankAsText(bank)}
   ]
   if (image) content.push({ type: "image", image })
 
-  const { output } = await generateText({
-    model: TEXT_MODEL,
-    system,
-    messages: [{ role: "user", content }],
-    output: Output.object({ schema: titleSchema }),
-  })
+  let output
+  try {
+    ;({ output } = await generateText({
+      model: textModel(),
+      system,
+      messages: [{ role: "user", content }],
+      output: Output.object({ schema: titleSchema }),
+    }))
+  } catch (e) {
+    throw explainAiError(e)
+  }
   const keywords = output.keywords.map((k) => stripBanned(k, bank.banned).trim()).filter(Boolean)
   return { ...output, keywords, title: stripBanned(output.title, bank.banned) }
 }

@@ -614,6 +614,11 @@ def _strip_garment(hard: np.ndarray, L: np.ndarray, chroma: np.ndarray, shirt: s
     total = int(hard.sum())
     if total == 0:
         return hard, 0.0
+    # 遮罩紧贴印花（没碰到图片边缘、面积也不大）时里面的浅色就是印花本身，不能当布料剔除
+    border = np.zeros((h, w), bool)
+    border[0, :] = border[-1, :] = border[:, 0] = border[:, -1] = True
+    if hard[border].mean() < 0.005 and total < 0.3 * h * w:
+        return hard, 0.0
     k = max(3, int(size * 0.004)) | 1
     fabric = _fabric_seed(L, chroma, np.ones_like(hard), shirt)
     fabric = cv2.morphologyEx(fabric.astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))) > 0
@@ -641,7 +646,20 @@ def _strip_garment(hard: np.ndarray, L: np.ndarray, chroma: np.ndarray, shirt: s
     ratio = 1.0 - float(kept.sum()) / total
     if ratio < GARMENT_RATIO or not kept.any():
         return hard, 0.0
-    return kept, ratio
+    return _recover_enclosed_light(kept, hard, size), ratio
+
+
+def _recover_enclosed_light(kept: np.ndarray, hard: np.ndarray, size: int) -> np.ndarray:
+    """印花里偏白（白 T）/偏黑（黑 T）的部分与布料同色，会被当成布料剔掉，导致头顶、网点渐隐处缺一块。
+
+    把已保留的印花闭合成一个整体轮廓，轮廓内、且原本在 AI 遮罩里的像素都找回来。
+    """
+    k = max(9, int(size * 0.05)) | 1
+    shape = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    pad = k
+    padded = cv2.copyMakeBorder(kept.astype(np.uint8), pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=0)
+    closed = cv2.morphologyEx(padded, cv2.MORPH_CLOSE, shape)[pad:-pad, pad:-pad] > 0
+    return kept | (_fill_holes(closed) & hard)
 
 
 ENCLOSED_RATIO = 0.75

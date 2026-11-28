@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { getProduct, updateProduct } from "@/lib/db"
-import { runModel, runTitle, runTone } from "@/lib/pipeline"
+import { runModel, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
 
 export const maxDuration = 300
 
-type Step = "tone" | "title" | "model" | "recut" | "all"
+type Step = "tone" | "title" | "model" | "recut" | "all" | "print-repair" | "print-remix"
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id)
@@ -23,6 +23,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       await runTitle(id, body.lang)
     } else if (body.step === "model") {
       await runModel(id, { modelId: body.modelId })
+    } else if (body.step === "print-repair" || body.step === "print-remix") {
+      await runPrintAi(id, body.step === "print-repair" ? "repair" : "remix", { lang: body.lang })
     } else if (body.step === "all") {
       await runTone(id)
       await runTitle(id, body.lang)

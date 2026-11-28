@@ -269,7 +269,7 @@ const COLLECTOR_BODY = String.raw`
 
   var DEFAULTS = {
     useAi: true, gemKey: '', gemModel: 'gemini-4-hydrogen', gemBase: '',
-    minSales: 20, target: 60, maxPages: 5, blackOnly: true, pixelCheck: true, darkMin: 40, gender: 'men',
+    minSales: 20, target: 60, maxPages: 5, badRunMax: 10, botRetries: 2, botWait: 5, blackOnly: true, pixelCheck: true, darkMin: 40, gender: 'men',
     enterStore: false, storeCount: 3, storeTarget: 30,
     handoff: 'host', clickGap: 3, saveOriginal: false, aiCheck: true, aiVision: true,
     skipWords: DEFAULT_SKIP.join('，'), removeWords: DEFAULT_REMOVE.join('，'), mustWords: '', maxSales: 0,
@@ -933,7 +933,7 @@ const COLLECTOR_BODY = String.raw`
       var err = json && (json.error || (Array.isArray(json) && json[0] && json[0].error));
       if (r.status >= 400 || !json || !json.choices) {
         var emsg = (err && err.message) || ('HTTP ' + r.status);
-        if (/location is not supported/i.test(emsg)) emsg += '（当前网络所在地区不支持 Gemini：请打开代理软件并设为「全局」，或在「AI/去重」里填写「Gemini 接口地址」）';
+        if (/location is not supported/i.test(emsg)) emsg += '（当前出口地区不支持 Gemini：香港和中国大陆节点都不行，请把代理节点换成美国 / 日本 / 新加坡并设为「全局」；或在「AI/去重」里填写「Gemini 接口地址」）';
         throw new Error('Gemini 接口出错：' + emsg);
       }
       var text = (json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '';
@@ -1369,6 +1369,7 @@ const COLLECTOR_BODY = String.raw`
     pushRecord(recOf(item, '跳过', reason));
     stats.skipped++;
     bump('skipped', null, reason);
+    if (item.ctx && item.ctx.task) item.ctx.task.badRun = (item.ctx.task.badRun || 0) + 1;
     log('跳过 ' + item.goodsId + '：' + reason);
     markCard(liveCard(item), 'bad', '不采：' + reason.slice(0, 40));
   }
@@ -1462,6 +1463,7 @@ const COLLECTOR_BODY = String.raw`
         if (await processItem(item)) {
           stats.saved++; item.ctx.saved++;
           item.ctx.task.carry = item.ctx.saved;
+          item.ctx.task.badRun = 0;
           if (item.ctx.job) {
             var ck = colorKey(item.ctx.task);
             if (ck) { item.ctx.job.colorSaved = item.ctx.job.colorSaved || {}; item.ctx.job.colorSaved[ck] = (item.ctx.job.colorSaved[ck] || 0) + 1; }
@@ -1650,6 +1652,17 @@ const COLLECTOR_BODY = String.raw`
     }
     return nextByUrl();
   }
+  // The pager is often rendered lazily at the bottom of the page, so scroll down and look again before giving up.
+  async function findNextLazy() {
+    var el = findNext();
+    for (var i = 0; !el && i < 3; i++) {
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
+      await sleep(1800 + Math.random() * 600);
+      el = findNext();
+    }
+    return el;
+  }
+  function pageSig() { return extract(true).slice(0, 6).map(function (x) { return x.goodsId; }).join(','); }
   // Last resort: a pagination link whose ?page= is exactly current + 1 (Etsy, Shopee, many others).
   function pageParam(u) {
     try { var p = new URL(u, location.href).searchParams; return parseInt(p.get('page') || p.get('p') || p.get('pg') || '', 10) || 0; } catch (e) { return 0; }
@@ -1676,25 +1689,47 @@ const COLLECTOR_BODY = String.raw`
     if (/captcha|verify you are (a )?human|are you a robot|access denied|请验证|人机验证/i.test(document.title || '')) return true;
     return hardBlocked();
   }
+  // Anti-bot strikes are kept per platform across page reloads. After cfg.botRetries failed attempts the whole
+  // platform is skipped and the job moves on to the next site.
+  var skipPlat = '';
+  function botLimit() { return Math.max(1, cfg.botRetries || 2); }
+  function botStrikes() { return GM_getValue('botStrikes', {}) || {}; }
+  function strikeCount(p) { var e = botStrikes()[p]; return e && Date.now() - e.ts < 3600000 ? e.n : 0; }
+  function addStrike(p) { var s = botStrikes(), n = strikeCount(p) + 1; s[p] = { n: n, ts: Date.now() }; GM_setValue('botStrikes', s); return n; }
+  function clearStrikes(p) { var s = botStrikes(); if (s[p]) { delete s[p]; GM_setValue('botStrikes', s); } }
+  function taskPlat(t) { return t.type === 'here' || !t.site ? PKEY : siteBy(t.site).p; }
+  function giveUpSite(why) {
+    skipPlat = PKEY; clearStrikes(PKEY);
+    notify('已跳过站点', siteLabel(currentSite()) + '：' + why);
+    log(siteLabel(currentSite()) + '：' + why + '，已连续失败 ' + botLimit() + ' 次，跳过这个站点剩下的任务，换下一个站点继续采集', true);
+  }
   async function waitBotWall() {
     if (!botWall()) return true;
+    if (strikeCount(PKEY) >= botLimit()) { giveUpSite('反爬一直没通过'); return false; }
     var hard = hardBlocked() && !document.querySelector('iframe[src*="captcha-delivery.com"]');
+    var waitMs = hard ? 60000 + Math.random() * 30000 : Math.max(1, cfg.botWait || 5) * 60000;
+    var tryNo = strikeCount(PKEY) + 1;
     if (hard) {
       notify('网站暂时限制访问', siteLabel(currentSite()) + ' 判定访问太频繁，暂时封了这个 IP');
-      log((PKEY === 'etsy' ? 'Etsy（DataDome）' : '网站') + '判定访问异常，暂时限制了这个网络/IP，页面上没有验证码可点。建议：①换网络或代理节点后刷新页面；②或者先停 20~60 分钟。脚本会每分钟刷新一次检查是否解封，最多等 30 分钟', true);
+      log((PKEY === 'etsy' ? 'Etsy（DataDome）' : '网站') + '判定访问异常，暂时限制了这个网络/IP，页面上没有验证码可点（第 ' + tryNo + '/' + botLimit() + ' 次）。等 1 分钟后刷新再试，连续 ' + botLimit() + ' 次不行就换下一个站点', true);
     } else {
       notify('需要人工验证', siteLabel(currentSite()) + ' 弹出了反爬验证，请在页面上完成验证，脚本会自动继续');
-      log('检测到网站反爬验证（' + (PKEY === 'etsy' ? 'Etsy DataDome' : '验证码') + '），请在页面上手动完成，脚本最多等 30 分钟', true);
+      log('检测到网站反爬验证（' + (PKEY === 'etsy' ? 'Etsy DataDome' : '验证码') + '，第 ' + tryNo + '/' + botLimit() + ' 次），请在 ' + (waitMs / 60000) + ' 分钟内手动完成；超时会刷新再试，连续 ' + botLimit() + ' 次不行就换下一个站点', true);
     }
-    var start = Date.now(), lastReload = Date.now();
-    while (running && botWall() && Date.now() - start < 30 * 60000) {
-      await sleep(3000);
-      // A hard block only lifts on a fresh request; the job is saved, so reloading resumes where it stopped.
-      if (hard && Date.now() - lastReload > 60000 + Math.random() * 30000) { lastReload = Date.now(); location.reload(); await sleep(60000); return false; }
+    var start = Date.now();
+    while (running && botWall() && Date.now() - start < waitMs) await sleep(3000);
+    if (!running) return false;
+    if (!botWall()) {
+      clearStrikes(PKEY);
+      log('验证已通过，放慢速度继续采集'); await sleep(4000 + Math.random() * 4000);
+      return true;
     }
-    var ok = running && !botWall();
-    if (ok) { log('验证已通过，放慢速度继续采集'); await sleep(4000 + Math.random() * 4000); }
-    return ok;
+    var n = addStrike(PKEY);
+    if (n >= botLimit()) { giveUpSite(hard ? '网站限制了这个网络' : '验证码一直没通过'); return false; }
+    // A hard block only lifts on a fresh request; the job is saved, so reloading resumes where it stopped.
+    log('第 ' + n + ' 次没通过，刷新页面再试');
+    location.reload(); await sleep(60000);
+    return false;
   }
   async function clickNext(el) {
     // Etsy's DataDome flags script-generated mouse events (isTrusted=false); a plain navigation looks like a person opening the link.
@@ -1722,6 +1757,11 @@ const COLLECTOR_BODY = String.raw`
     var idle = 0, t = ctx.task;
     refreshSets();
     while (running && ctx.saved < ctx.target && !capReached()) {
+      if (cfg.badRunMax > 0 && (t.badRun || 0) >= cfg.badRunMax) {
+        ctx.backlog.length = 0; queue.length = 0;
+        log('「' + (t.keyword || ctx.label) + '」连续 ' + t.badRun + ' 个商品都不可用，换下一个关键词（本次已保存 ' + ctx.saved + ' 个）', true);
+        break;
+      }
       if (botWall() && !(await waitBotWall())) break;
       fill(ctx);
       if (ctx.backlog.length) { await sleep(800); continue; }
@@ -1730,23 +1770,36 @@ const COLLECTOR_BODY = String.raw`
         if (await clickMore()) { idle = 0; continue; }
         if (retryGaveUp) { if (await handleRetryGiveUp(ctx)) return; break; }
         // Paginated sites: go to the next page. Full reloads resume from t.page / t.carry; SPA pages just keep scanning.
-        var nextEl = (t.page || 0) < cfg.maxPages - 1 ? findNext() : null;
+        var canPage = (t.page || 0) < cfg.maxPages - 1;
+        var nextEl = canPage ? await findNextLazy() : null;
         if (nextEl) {
           // Save progress before clicking: on Amazon the click navigates away immediately.
           t.page = (t.page || 0) + 1; t.carry = ctx.saved;
           if (t.type === 'search') t.storeCands = keepStoreCands(ctx.candidates);
           if (ctx.job) setJob(ctx.job);
           log('点击「下一页」，翻到第 ' + (t.page + 1) + ' 页');
+          var sig0 = pageSig(), url0 = location.href;
           await clickNext(nextEl);
+          // A swallowed click leaves the same page behind; open the next page by URL instead.
+          var moved = await waitFor(function () { return location.href !== url0 || pageSig() !== sig0; }, 8000);
+          if (!moved) {
+            var nu = new URL(location.href);
+            nu.searchParams.set('page', String((pageParam(location.href) || 1) + 1));
+            log('点了「下一页」页面没变化，直接打开第 ' + (t.page + 1) + ' 页网址');
+            location.href = nu.href;
+            await sleep(8000);
+          }
           idle = 0;
           await sleep(3500 + Math.random() * 1500);
           continue;
         }
-        if ((t.page || 0) >= cfg.maxPages - 1) log('已翻到「最多翻页」设置的 ' + cfg.maxPages + ' 页，停止翻页');
+        if (!canPage) log('已翻到「最多翻页」设置的 ' + cfg.maxPages + ' 页，停止翻页');
+        else log('没找到「下一页」按钮或页码链接，这个搜索到此为止（已翻 ' + ((t.page || 0) + 1) + ' 页，本次保存 ' + ctx.saved + ' 个）');
         break;
       }
       if (scan(ctx) > 0) {
         idle = 0; lastProgress = Date.now();
+        if (strikeCount(PKEY)) clearStrikes(PKEY);
         // High-sales products are only remembered here; stores are visited after the whole search is collected.
         continue;
       }
@@ -1766,7 +1819,7 @@ const COLLECTOR_BODY = String.raw`
   }
 
   // ---------- multi-page job (survives page navigation, across platforms) ----------
-  var SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '6.45.0';
+  var SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '6.47.0';
   var JOB_VERSION = 4;
   function getJob() { return GM_getValue('job', null); }
   function setJob(j) { GM_setValue('job', j); }
@@ -1856,9 +1909,15 @@ const COLLECTOR_BODY = String.raw`
     if (found) {
       // keep going
     } else if (cfg.autoResume) {
-      var ok = await waitHuman(t, job, '「' + taskLabel(t) + '」没识别到商品：可能要登录或出现了验证码', function () { return extract(optional).length > 0; });
+      var ok = await waitHuman(t, job, '「' + taskLabel(t) + '」没识别到商品：可能要登录或出现了验证码', function () { return extract(optional).length > 0; }, Math.max(1, cfg.botWait || 5));
       if (!running) return;
-      if (!ok) { log('等了 30 分钟没处理，跳过「' + taskLabel(t) + '」', true); return; }
+      if (!ok) {
+        var sn = addStrike(PKEY);
+        if (sn >= botLimit()) { giveUpSite('连续没识别到商品'); return; }
+        log('等了 ' + Math.max(1, cfg.botWait || 5) + ' 分钟还是没商品（第 ' + sn + '/' + botLimit() + ' 次），刷新页面再试');
+        setJob(job); location.reload(); await sleep(60000);
+        return;
+      }
     } else if (!extract(optional).length) {
       t.empty = (t.empty || 0) + 1;
       notify('采集需要人工处理', taskLabel(t) + '：没识别到商品，可能要登录或出现了验证码');
@@ -1876,7 +1935,7 @@ const COLLECTOR_BODY = String.raw`
       label: t.type === 'search' ? t.keyword : t.type === 'store' ? '店铺' + t.storeId + (t.keyword ? '「' + t.keyword + '」' : '') : (PLAT.isSearch() ? '搜索页' : '当前页')
     };
     await collectPage(ctx);
-    if (!running || t.type !== 'search' || !cfg.enterStore) return;
+    if (!running || skipPlat || t.type !== 'search' || !cfg.enterStore) return;
     t.storeCands = null;
     var picks = storePicks(ctx);
     if (!picks.length) {
@@ -2056,6 +2115,14 @@ const COLLECTOR_BODY = String.raw`
       lastProgress = Date.now();
       await runTask(t, job);
       if (!running) { job.paused = true; setJob(job); render(); return; }
+      if (skipPlat) {
+        var gone = skipPlat, from = job.idx;
+        skipPlat = '';
+        while (job.idx < job.tasks.length && taskPlat(job.tasks[job.idx]) === gone) job.idx++;
+        log('已跳过 ' + (job.idx - from) + ' 个「' + (PNAMES[gone] || gone) + '」任务' + (job.idx < job.tasks.length ? '，下一个：' + taskLabel(job.tasks[job.idx]) : ''));
+        setJob(job); render();
+        continue;
+      }
       job.idx++; setJob(job); render();
     }
     finishJob('全部任务完成');
@@ -2067,11 +2134,12 @@ const COLLECTOR_BODY = String.raw`
     render();
   }
   // Unattended mode: alert the user, keep the job alive, and continue on its own once the page is fixed.
-  async function waitHuman(t, job, what, check) {
+  async function waitHuman(t, job, what, check, mins) {
+    mins = mins || 30;
     waitingHuman = true; t.tries = 0; setJob(job); render();
-    log(what + '。已提醒你，处理好后会自动继续（最多等 30 分钟）', true);
+    log(what + '。已提醒你，处理好后会自动继续（最多等 ' + mins + ' 分钟）', true);
     notify('采集需要人工处理', siteLabel(currentSite()) + '：' + what);
-    var end = Date.now() + 30 * 60000, ok = false;
+    var end = Date.now() + mins * 60000, ok = false;
     while (running && Date.now() < end) {
       await sleep(8000);
       lastProgress = Date.now();
@@ -2529,6 +2597,8 @@ const COLLECTOR_BODY = String.raw`
           row(field('最低销量/评价数', input('minSales', 'type="number" min="1"')), field('每次搜索采集', input('target', 'type="number" min="1"'))) +
           row(field('卖', '<select data-k="gender" style="' + inputCss + '"><option value="men">男装</option><option value="women">女装</option></select>'), field('进店数量', input('storeCount', 'type="number" min="0"'))) +
           row(field('每家店采集', input('storeTarget', 'type="number" min="1"')), field('最多翻页', input('maxPages', 'type="number" min="1"'))) +
+          row(field('反爬失败几次就换站', input('botRetries', 'type="number" min="1"')), field('每次等人工验证(分钟)', input('botWait', 'type="number" min="1"'))) +
+          row(field('连续几个不可用就换词（0=不限）', input('badRunMax', 'type="number" min="0"')), '') +
           check('userFirst', '把我当前搜索框里的关键词排在第一个（也会先重新搜索再采）') +
           check('enterStore', '高销量商品自动进店铺采集，采完退出店铺继续') +
           row(field('进店销量门槛（≥）', input('storeMinSales', 'type="number" min="0"')), '<span style="flex:1"></span>') +
@@ -2598,7 +2668,7 @@ const COLLECTOR_BODY = String.raw`
           field('Gemini API Key（Google AI Studio）', input('gemKey', 'type="password"')) +
           field('模型 / 接入点 ID', input('gemModel')) +
           field('Gemini 接口地址（可选）', input('gemBase', 'placeholder="留空 = 官方地址"')) +
-          hint('提示「User location is not supported」说明当前网络所在地区不能用 Gemini：先打开代理软件并设为全局模式；或者填一个可用的中转地址（形如 https://你的中转/v1beta/openai，不要带 /chat/completions）。') +
+          hint('提示「User location is not supported」说明当前出口地区不能用 Gemini（香港、中国大陆节点都不支持）：请把代理节点换成美国 / 日本 / 新加坡，并设为全局模式；或者填一个可用的中转地址（形如 https://你的中转/v1beta/openai，不要带 /chat/completions）。') +
           hint('在 aistudio.google.com/apikey 免费创建 Key。模型推荐 gemini-4-hydrogen（准）；想更省钱可填 gemini-3.5-flash-lite。画图/语音/视频模型不能用，填了会自动改回。') +
           check('aiCheck', '用Gemini审核每个商品（违规 / IP 侵权）') +
           check('aiVision', '审核时看图（双面 / 满印 / 颜色）') +
@@ -2755,7 +2825,7 @@ const COLLECTOR_BODY = String.raw`
       if (k === 'schedule') log(v ? '定时开工：' + v : '已关闭定时开工');
     };
   });
-  ['minSales', 'target', 'maxPages', 'storeCount', 'storeTarget', 'darkMin', 'clickGap', 'dailyCap', 'restEvery', 'restMin', 'storeMinSales', 'blackCount', 'whiteCount', 'lightMin', 'printMin', 'maxSales'].forEach(function (k) {
+  ['minSales', 'target', 'maxPages', 'badRunMax', 'botRetries', 'botWait', 'storeCount', 'storeTarget', 'darkMin', 'clickGap', 'dailyCap', 'restEvery', 'restMin', 'storeMinSales', 'blackCount', 'whiteCount', 'lightMin', 'printMin', 'maxSales'].forEach(function (k) {
     $(k).value = cfg[k];
     $(k).onchange = function () { var v = parseInt($(k).value, 10); cfg[k] = isFinite(v) && v >= 0 ? v : DEFAULTS[k]; $(k).value = cfg[k]; save(); render(); };
   });
@@ -3138,7 +3208,7 @@ export function buildUserscript(hostUrl: string, hostKey: string) {
     '// ==UserScript==',
     '// @name         Temu 爆款图案采集 → 灵图',
     '// @namespace    temu-lingtu-collector',
-    '// @version      6.45.0',
+    '// @version      6.47.0',
     '// @description  多平台（Temu / SHEIN / Etsy / Amazon / Shopee / Lazada / 速卖通）多国家筛选高销量黑色 T 恤，Gemini审核违规/IP/双面/满印，通过的自动点灵图插件「采集并同步」',
     ...matches.map((m) => '// @match        ' + m),
     '// @include      /^https?:\\/\\/([^/]+\\.)?shein\\.[a-z.]+\\/.*$/',

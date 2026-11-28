@@ -217,6 +217,34 @@ function gatewayKey() {
   }
 }
 
+function portOpen(port) {
+  return new Promise((resolve) => {
+    const sock = require('node:net').connect({ host: '127.0.0.1', port })
+    const done = (ok) => {
+      sock.destroy()
+      resolve(ok)
+    }
+    sock.setTimeout(400, () => done(false))
+    sock.once('connect', () => done(true))
+    sock.once('error', () => done(false))
+  })
+}
+
+// Node's fetch ignores the Windows system proxy, so the host is told which proxy to use for Gemini.
+async function detectProxy() {
+  try {
+    const rules = String(await session.defaultSession.resolveProxy('https://generativelanguage.googleapis.com'))
+    for (const part of rules.split(';')) {
+      const m = part.trim().match(/^(PROXY|HTTP|HTTPS)\s+(\S+)$/i)
+      if (m) return (m[1].toUpperCase() === 'HTTPS' ? 'https://' : 'http://') + m[2]
+    }
+  } catch {}
+  for (const port of [7890, 7897, 10809, 7899, 1080, 20171]) {
+    if (await portOpen(port)) return 'http://127.0.0.1:' + port
+  }
+  return ''
+}
+
 function saveGatewayKey(key) {
   const clean = String(key || '').trim()
   const settings = readJson(settingsFile())
@@ -296,6 +324,7 @@ async function startHost() {
   const port = await freePort(HOST_PORT)
   const enginePort = engineExe() ? await freePort(ENGINE_PORT) : 0
   const aiKey = gatewayKey()
+  const systemProxy = await detectProxy()
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,
     windowsHide: true,
@@ -309,6 +338,7 @@ async function startHost() {
       POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
       ...(enginePort ? { POD_ENGINE_URL: 'http://127.0.0.1:' + enginePort } : {}),
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
+      ...(systemProxy ? { POD_SYSTEM_PROXY: systemProxy } : {}),
     },
   })
   hostProc = proc
