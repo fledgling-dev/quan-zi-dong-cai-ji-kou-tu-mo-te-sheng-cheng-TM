@@ -22,6 +22,8 @@ export type Product = {
   cut_by: string | null
   cut_seconds: number | null
   model_image: string | null
+  // JSON：{"款式id:颜色": 模特图相对路径}，每个颜色一张模特图，导出表格时一一对标
+  model_images: string | null
   model_id: number | null
   design_desc: string | null
   new_title: string | null
@@ -38,6 +40,8 @@ export type BlankModel = {
   id: number
   tone: Tone
   side: Side
+  garment: string
+  color: string
   image: string
   px: number
   py: number
@@ -169,6 +173,19 @@ function open(): DatabaseSync {
   } catch {
     // column already exists
   }
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN model_images TEXT")
+  } catch {
+    // column already exists
+  }
+  for (const col of ["garment TEXT NOT NULL DEFAULT 'tee'", "color TEXT NOT NULL DEFAULT ''"]) {
+    try {
+      db.exec(`ALTER TABLE blank_models ADD COLUMN ${col}`)
+    } catch {
+      // column already exists
+    }
+  }
+  db.exec("CREATE TABLE IF NOT EXISTS public_urls (hash TEXT PRIMARY KEY, url TEXT NOT NULL)")
   return db
 }
 

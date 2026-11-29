@@ -6,9 +6,10 @@ import { fileURLToPath } from 'node:url'
 import { buildUserscript, SITES, PLATFORM_NAMES, DEFAULT_SKIP_WORDS, DEFAULT_REMOVE_WORDS } from '../../lib/collector/userscript.ts'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const licenseServer = String(process.env.LICENSE_SERVER || '').replace(/\/+$/, '')
-if (!licenseServer) {
-  console.warn('LICENSE_SERVER 未设置：请先设为主机网址，例如 LICENSE_SERVER=https://你的主机.vercel.app')
+const DEFAULT_LICENSE_SERVER = 'https://quan-zi-dong-cai-ji-kou-tu-mo-te-sh.vercel.app'
+const licenseServer = String(process.env.LICENSE_SERVER || DEFAULT_LICENSE_SERVER).replace(/\/+$/, '')
+if (!process.env.LICENSE_SERVER) {
+  console.warn('LICENSE_SERVER 未设置，已使用默认主机 ' + DEFAULT_LICENSE_SERVER)
 }
 const code = buildUserscript(licenseServer, '__HOST_KEY__')
 
@@ -59,4 +60,6 @@ writeFileSync(
     code,
   }),
 )
+// Published next to the installers so already-installed apps can pick up script changes without a new exe.
+writeFileSync(join(dirname(out), 'collector.user.js'), code)
 console.log('collector.json written: v' + meta('version')[0] + ', ' + matches.length + ' match rules')

@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
+import { COLORS, GARMENTS } from "@/lib/garments"
 
 const FIELD = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
 
@@ -18,6 +19,8 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
+  const [garments, setGarments] = useState<string[]>(["tee"])
+  const [colors, setColors] = useState<string[]>([])
   const [form, setForm] = useState({
     prefix: "",
     currency: "CNY",
@@ -33,15 +36,40 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }))
   const scope = selectedIds.length > 0 ? `已选 ${selectedIds.length} 个` : `全部 ${total} 个`
 
+  const toggle = (list: string[], v: string, apply: (next: string[]) => void) =>
+    apply(list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+
+  async function prepareImages() {
+    if (colors.length === 0) return 0
+    const ids = selectedIds.length > 0 ? selectedIds : await fetch("/api/products").then((r) => r.json()).then((d: { products?: { id: number }[] }) => (d.products ?? []).map((p) => p.id))
+    const jobs = ids.flatMap((id) => garments.flatMap((g) => colors.map((c) => ({ id, garment: g, color: c }))))
+    let failed = 0
+    for (let i = 0; i < jobs.length; i++) {
+      setMessage(`正在生成对应颜色的模特图 ${i + 1}/${jobs.length}（已有的会直接复用）…`)
+      const res = await fetch("/api/export/temu/prepare", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(jobs[i]),
+      })
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean }
+      if (!data.ok) failed++
+    }
+    return failed
+  }
+
   async function download() {
     setBusy(true)
     setMessage(null)
     try {
+      const failedGen = await prepareImages()
+      setMessage("正在打包表格和图片…")
       const res = await fetch("/api/export/temu", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ids: selectedIds,
+          garments,
+          colors,
           ...form,
           baseWeight: Number(form.baseWeight),
           weightStep: Number(form.weightStep),
@@ -52,7 +80,10 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
         throw new Error(data.error || "导出失败")
       }
       const exported = res.headers.get("x-exported")
+      const listings = res.headers.get("x-listings")
       const skipped = Number(res.headers.get("x-skipped") || 0)
+      const uploadFailed = Number(res.headers.get("x-upload-failed") || 0)
+      const publicUrls = res.headers.get("x-public-urls") === "1"
       const blob = await res.blob()
       const a = document.createElement("a")
       a.href = URL.createObjectURL(blob)
@@ -61,7 +92,11 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
       a.click()
       a.remove()
       URL.revokeObjectURL(a.href)
-      setMessage(`已导出 ${exported} 个商品${skipped ? `，跳过 ${skipped} 个没有模特图的商品` : ""}`)
+      setMessage(
+        `已导出 ${exported} 个商品 / ${listings} 个款式${skipped ? `，${skipped} 个款式没有对应颜色的模特图已跳过` : ""}` +
+          `${failedGen ? `，${failedGen} 张模特图生成失败` : ""}` +
+          `${publicUrls ? (uploadFailed ? `；${uploadFailed} 张图片没能传到公网，那几行仍是本机地址` : "；图片已传到公网，妙手可直接读取") : ""}`,
+      )
     } catch (e) {
       setMessage(e instanceof Error ? e.message : "导出失败")
     } finally {
@@ -79,9 +114,41 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
           <p className="text-sm text-muted-foreground text-pretty">
             按 TEMU 批量上传模板导出（产品主图 / SKU 图片 = 印花模特图，每个商品按尺码展开 SKU）。当前范围：{scope}，没有模特图的商品会跳过。
           </p>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-xs text-muted-foreground">款式（可多选，每个款式在表格里是一个商品）</legend>
+            <div className="flex flex-wrap gap-2">
+              {GARMENTS.map((g) => (
+                <label
+                  key={g.id}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs has-[:checked]:border-primary has-[:checked]:bg-primary/10"
+                >
+                  <input type="checkbox" checked={garments.includes(g.id)} onChange={() => toggle(garments, g.id, setGarments)} />
+                  {g.code ? `${g.code} ` : ""}
+                  {g.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset className="flex flex-col gap-2">
+            <legend className="mb-1 text-xs text-muted-foreground">
+              颜色（可多选；每个颜色一张对应颜色的模特主图，SKU 规格1 与之一一对应。不选则按印花深浅只导出黑/白色）
+            </legend>
+            <div className="flex flex-wrap gap-2">
+              {COLORS.map((c) => (
+                <label
+                  key={c.name}
+                  className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs has-[:checked]:border-primary has-[:checked]:bg-primary/10"
+                >
+                  <input type="checkbox" checked={colors.includes(c.name)} onChange={() => toggle(colors, c.name, setColors)} />
+                  <span aria-hidden className="size-3 rounded-full border border-border" style={{ backgroundColor: c.hex }} />
+                  {c.name}
+                </label>
+              ))}
+            </div>
+          </fieldset>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <div className="col-span-2 md:col-span-4">
-              <Field label="图片地址前缀（TEMU 需要能访问到图片的公网地址；留空则使用当前访问地址）">
+              <Field label="图片地址前缀（留空：已联网验证卡密时自动把图片传到公网，妙手可直接读取；手动填写则用你自己的公网域名）">
                 <input
                   className={FIELD}
                   placeholder="https://你的域名"

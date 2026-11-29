@@ -9,6 +9,8 @@ export async function GET() {
   const models = await Promise.all(
     listBlankModels().map(async (m) => ({
       tone: m.tone,
+      garment: m.garment,
+      color: m.color,
       side: m.side,
       name: m.name,
       note: m.note,

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
+import { COLORS, GARMENTS, garmentOf, modelColor } from "@/lib/garments"
 import { call, fileUrl } from "./api"
 
 const inputCls = "h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
@@ -42,7 +43,7 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
 
   const patch = (body: Record<string, unknown>) => call("/api/models", "PATCH", { id: m.id, ...body }).then(onChange)
   const savePos = () => patch({ px, py, pw })
-  const toneLabel = `${m.tone === "black" ? "黑 T 恤" : "白 T 恤"}${m.side === "back" ? "背面" : "正面"}`
+  const toneLabel = `${modelColor(m)}${garmentOf(m.garment).name}${m.side === "back" ? "背面" : "正面"}`
 
   return (
     <div className={`flex flex-col gap-3 rounded-xl border border-border bg-card p-3 ${m.enabled ? "" : "opacity-60"}`}>
@@ -62,13 +63,28 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
       <input aria-label="备注" className={inputCls} placeholder="备注，例如：胸肌款 / 站姿正" value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== m.note && patch({ note })} />
       <div className="flex items-center justify-between gap-2 text-xs">
         <select
-          aria-label="T 恤颜色"
-          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-          value={m.tone}
-          onChange={(e) => patch({ tone: e.target.value })}
+          aria-label="款式"
+          className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-1 text-xs"
+          value={m.garment}
+          onChange={(e) => patch({ garment: e.target.value })}
         >
-          <option value="black">黑 T 恤</option>
-          <option value="white">白 T 恤</option>
+          {GARMENTS.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name}
+            </option>
+          ))}
+        </select>
+        <select
+          aria-label="衣服颜色"
+          className="h-8 rounded-md border border-input bg-background px-1 text-xs"
+          value={modelColor(m)}
+          onChange={(e) => patch({ color: e.target.value })}
+        >
+          {COLORS.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name}
+            </option>
+          ))}
         </select>
         <select
           aria-label="拍摄面"
@@ -119,16 +135,19 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
-  const [filter, setFilter] = useState<"all" | "black" | "white">("all")
+  const [garmentFilter, setGarmentFilter] = useState("all")
+  const [colorFilter, setColorFilter] = useState("all")
+  const [genGarment, setGenGarment] = useState("tee")
+  const [genColor, setGenColor] = useState("黑色")
   const [sideFilter, setSideFilter] = useState<"all" | "front" | "back">("all")
-  const [uploadTone, setUploadTone] = useState<"auto" | "black" | "white">("auto")
+  const [uploadColor, setUploadColor] = useState("auto")
   const [uploadSide, setUploadSide] = useState<"front" | "back">("front")
   const [previewProduct, setPreviewProduct] = useState<number | null>(null)
   const uploadInput = useRef<HTMLInputElement>(null)
   const importInput = useRef<HTMLInputElement>(null)
 
   const withPrint = products.filter((p) => p.print_image).slice(0, 40)
-  const shown = models.filter((m) => (filter === "all" || m.tone === filter) && (sideFilter === "all" || m.side === sideFilter))
+  const shown = models.filter((m) => (garmentFilter === "all" || m.garment === garmentFilter) && (colorFilter === "all" || modelColor(m) === colorFilter) && (sideFilter === "all" || m.side === sideFilter))
 
   async function run(label: string, fn: () => Promise<string | void>) {
     setBusy(label)
@@ -145,13 +164,14 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
     }
   }
 
-  const generate = (tone: "black" | "white", side: "front" | "back" = "front") =>
-    run(`${tone}-${side}`, () => call("/api/models", "POST", { tone, side }))
+  const generate = (side: "front" | "back") =>
+    run(`gen-${side}`, () => call("/api/models", "POST", { garment: genGarment, color: genColor, side }))
 
   const upload = (files: FileList) =>
     run("upload", async () => {
       const form = new FormData()
-      form.set("tone", uploadTone)
+      form.set("garment", genGarment)
+      form.set("color", uploadColor)
       form.set("side", uploadSide)
       Array.from(files).forEach((f) => form.append("files", f))
       const res = await fetch("/api/models/upload", { method: "POST", body: form })
@@ -177,27 +197,43 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
   return (
     <section className="flex flex-col gap-4">
       <p className="max-w-3xl text-sm text-muted-foreground text-pretty">
-        模特库里放不带印花的空白 T 恤模特。每个商品抠出印花后，会按颜色自动选一个「参与自动选用」的模特合成上身图。可以让 AI 生成，也可以上传自己的模特照片；上传后拖动滑块把印花落点对准胸前，选一个商品就能实时试穿。
+        模特库里放不带印花的空白衣服模特，按「款式 + 颜色 + 正反面」分类。每个商品抠出印花后，会按款式和颜色自动选一个「参与自动选用」的模特合成上身图。可以让 AI 生成，也可以上传自己的模特照片；上传后拖动滑块把印花落点对准胸前，选一个商品就能实时试穿。
       </p>
 
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3">
+        <select aria-label="款式" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={genGarment} onChange={(e) => setGenGarment(e.target.value)}>
+          {GARMENTS.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.code ? `${g.code} ` : ""}
+              {g.name}
+            </option>
+          ))}
+        </select>
+        <select aria-label="AI 生成的颜色" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={genColor} onChange={(e) => setGenColor(e.target.value)}>
+          {COLORS.map((c) => (
+            <option key={c.name} value={c.name}>
+              生成：{c.name}
+            </option>
+          ))}
+        </select>
         {(
           [
-            ["black", "front", "AI 生成黑 T 正面", true],
-            ["white", "front", "AI 生成白 T 正面", false],
-            ["black", "back", "AI 生成黑 T 背面", false],
-            ["white", "back", "AI 生成白 T 背面", false],
+            ["front", "AI 生成正面", true],
+            ["back", "AI 生成背面", false],
           ] as const
-        ).map(([tone, side, label, primary]) => (
-          <Button key={`${tone}-${side}`} variant={primary ? "default" : "outline"} disabled={!!busy} onClick={() => generate(tone, side)}>
-            {busy === `${tone}-${side}` ? "生成中（约 30 秒）…" : label}
+        ).map(([side, label, primary]) => (
+          <Button key={side} variant={primary ? "default" : "outline"} disabled={!!busy || (side === "back" && !garmentOf(genGarment).sides.includes("back"))} onClick={() => generate(side)}>
+            {busy === `gen-${side}` ? "生成中（约 30 秒）…" : label}
           </Button>
         ))}
         <span className="mx-1 h-6 w-px bg-border" aria-hidden="true" />
-        <select aria-label="上传的模特 T 恤颜色" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={uploadTone} onChange={(e) => setUploadTone(e.target.value as typeof uploadTone)}>
-          <option value="auto">上传：自动判断颜色</option>
-          <option value="black">上传：都是黑 T</option>
-          <option value="white">上传：都是白 T</option>
+        <select aria-label="上传的模特衣服颜色" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={uploadColor} onChange={(e) => setUploadColor(e.target.value)}>
+          <option value="auto">上传：自动判断深浅</option>
+          {COLORS.map((c) => (
+            <option key={c.name} value={c.name}>
+              上传：都是{c.name}
+            </option>
+          ))}
         </select>
         <select aria-label="上传的模特拍摄面" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={uploadSide} onChange={(e) => setUploadSide(e.target.value as typeof uploadSide)}>
           <option value="front">上传：正面照</option>
@@ -218,25 +254,22 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
       </div>
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
-        <nav aria-label="按颜色筛选" className="flex rounded-lg bg-secondary p-1">
-          {(
-            [
-              ["all", `全部 ${models.length}`],
-              ["black", `黑 T ${models.filter((m) => m.tone === "black").length}`],
-              ["white", `白 T ${models.filter((m) => m.tone === "white").length}`],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setFilter(id)}
-              aria-current={filter === id ? "page" : undefined}
-              className={`rounded-md px-3 py-1 ${filter === id ? "bg-background font-medium shadow-sm" : "text-muted-foreground"}`}
-            >
-              {label}
-            </button>
+        <select aria-label="按款式筛选" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={garmentFilter} onChange={(e) => setGarmentFilter(e.target.value)}>
+          <option value="all">全部款式 {models.length}</option>
+          {GARMENTS.map((g) => (
+            <option key={g.id} value={g.id}>
+              {g.name} {models.filter((m) => m.garment === g.id).length}
+            </option>
           ))}
-        </nav>
+        </select>
+        <select aria-label="按颜色筛选" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={colorFilter} onChange={(e) => setColorFilter(e.target.value)}>
+          <option value="all">全部颜色</option>
+          {COLORS.map((c) => (
+            <option key={c.name} value={c.name}>
+              {c.name} {models.filter((m) => modelColor(m) === c.name).length}
+            </option>
+          ))}
+        </select>
         <nav aria-label="按正反面筛选" className="flex rounded-lg bg-secondary p-1">
           {(
             [
@@ -285,11 +318,11 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
       )}
 
       {shown.length === 0 ? (
-        <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有模特，先生成或上传黑色和白色各一个（背面款的商品会自动生成背面模特）。</p>
+        <p className="rounded-xl border border-dashed border-border py-16 text-center text-sm text-muted-foreground">还没有符合条件的模特：选好款式和颜色后点上面的「AI 生成」，或上传自己的模特图（导出表格时缺的颜色也会自动生成）。</p>
       ) : (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
           {shown.map((m) => (
-            <ModelItem key={`${m.id}-${m.px}-${m.py}-${m.pw}-${m.tone}-${m.side}-${m.enabled}`} m={m} previewProduct={previewProduct} onChange={onChange} />
+            <ModelItem key={`${m.id}-${m.px}-${m.py}-${m.pw}-${m.garment}-${m.color}-${m.side}-${m.enabled}`} m={m} previewProduct={previewProduct} onChange={onChange} />
           ))}
         </div>
       )}
