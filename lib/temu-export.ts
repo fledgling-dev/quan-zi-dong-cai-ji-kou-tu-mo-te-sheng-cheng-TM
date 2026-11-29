@@ -1,6 +1,7 @@
 import { strToU8, zipSync } from "fflate"
 import type { Product } from "./db"
 import { readFileRel } from "./files"
+import type { Garment } from "./garments"
 
 // Column order of the TEMU / ERP bulk-upload template ("模版" sheet).
 export const TEMU_COLUMNS = [
@@ -38,7 +39,12 @@ export type TemuOptions = {
   baseWeight: number
   weightStep: number
   withImages: boolean
+  garments: string[]
+  colors: string[]
 }
+
+// 一个款式 = 表格里的一个商品；它下面每个颜色一张模特主图，对标 SKU规格1 的颜色
+export type Listing = { product: Product; garment: Garment; variants: { color: string; rel: string }[] }
 
 export const DEFAULT_TEMU_OPTIONS: Omit<TemuOptions, "prefix"> = {
   currency: "CNY",
@@ -49,21 +55,35 @@ export const DEFAULT_TEMU_OPTIONS: Omit<TemuOptions, "prefix"> = {
   baseWeight: 0.185,
   weightStep: 0.01,
   withImages: true,
+  garments: ["tee"],
+  colors: [],
 }
 
-const COLOR_BY_TONE = { white: "白色", black: "黑色" } as const
+// 各款式相对短袖T恤的大致克重，乘到「首个尺码重量」上
+const WEIGHT_RATIO: Record<string, number> = {
+  tee: 1,
+  ls: 1.45,
+  "ls-milk": 1.35,
+  tank: 0.75,
+  "ls-fade": 1.4,
+  "tee-2s": 1.05,
+  "tee-wash": 1.6,
+  puffer: 3.5,
+}
 
 function pad(n: number, width: number) {
   return String(n).padStart(width, "0")
 }
 
 // Deterministic 19-digit-style id: 50 + yyMMdd + product id, so re-exporting never changes it.
-export function mainId(p: Product): string {
+export function mainId(p: Product, garmentId = "tee"): string {
   const d = new Date(p.created_at)
   const stamp = Number.isNaN(d.getTime())
     ? "000000"
     : `${pad(d.getUTCFullYear() % 100, 2)}${pad(d.getUTCMonth() + 1, 2)}${pad(d.getUTCDate(), 2)}`
-  return `50${stamp}${pad(p.id, 7)}`
+  if (garmentId === "tee") return `50${stamp}${pad(p.id, 7)}`
+  const idx = Math.max(1, ["ls", "ls-milk", "tank", "ls-fade", "tee-2s", "tee-wash", "puffer"].indexOf(garmentId) + 1)
+  return `51${stamp}${pad(p.id, 5)}${pad(idx, 2)}`
 }
 
 function extOf(rel: string) {
@@ -79,43 +99,46 @@ function cleanTitle(p: Product) {
   return (p.new_title || p.original_title || "").replace(/\s+/g, " ").trim()
 }
 
-function weightFor(index: number, o: TemuOptions) {
-  return (o.baseWeight + o.weightStep * index).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")
+function weightFor(index: number, garmentId: string, o: TemuOptions) {
+  const base = o.baseWeight * (WEIGHT_RATIO[garmentId] ?? 1)
+  return (base + o.weightStep * index).toFixed(3).replace(/0+$/, "").replace(/\.$/, "")
 }
 
-export function buildRows(products: Product[], o: TemuOptions): string[][] {
+export function buildRows(listings: Listing[], o: TemuOptions, urlOf: (rel: string) => string): string[][] {
   const rows: string[][] = []
-  for (const p of products) {
-    if (!p.model_image) continue
-    const id = mainId(p)
-    const main = imageUrl(o.prefix, p.model_image)
-    const color = COLOR_BY_TONE[p.print_tone ?? "white"]
+  for (const { product: p, garment, variants } of listings) {
+    if (variants.length === 0) continue
+    const id = mainId(p, garment.id)
+    const main = urlOf(variants[0].rel)
     const title = cleanTitle(p)
-    o.sizes.forEach((size, i) => {
-      rows.push([
-        id,
-        title,
-        o.currency,
-        main,
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        "",
-        color,
-        size,
-        `${id}${pad(i + 1, 2)}`,
-        o.price,
-        main,
-        o.stock,
-        weightFor(i, o),
-        o.dimensions,
-      ])
+    const attrs = garment.area ? `最大设计区域:${garment.area}` : ""
+    variants.forEach((v, ci) => {
+      o.sizes.forEach((size, i) => {
+        rows.push([
+          id,
+          title,
+          o.currency,
+          main,
+          "",
+          "",
+          "",
+          "",
+          "",
+          "",
+          attrs,
+          "",
+          "",
+          "",
+          v.color,
+          size,
+          `${id}${pad(ci + 1, 2)}${pad(i + 1, 2)}`,
+          o.price,
+          urlOf(v.rel),
+          o.stock,
+          weightFor(i, garment.id, o),
+          o.dimensions,
+        ])
+      })
     })
   }
   return rows
@@ -171,30 +194,29 @@ export function buildXlsx(rows: string[][]): Uint8Array {
   return zipSync(files, { level: 6 })
 }
 
-export async function buildTemuPackage(products: Product[], o: TemuOptions) {
-  const ready = products.filter((p) => p.model_image)
-  const xlsx = buildXlsx(buildRows(ready, o))
+export async function buildTemuPackage(listings: Listing[], o: TemuOptions, urlOf?: (rel: string) => string) {
+  const ready = listings.filter((l) => l.variants.length > 0)
+  const resolve = urlOf ?? ((rel: string) => imageUrl(o.prefix, rel))
+  const xlsx = buildXlsx(buildRows(ready, o, resolve))
   const files: Record<string, Uint8Array | [Uint8Array, { level: 0 }]> = {
     "TEMU上传表格.xlsx": [xlsx, { level: 0 }],
   }
   if (o.withImages) {
-    for (const p of ready) {
-      const id = mainId(p)
-      const parts = [
-        { rel: p.model_image, name: "模特图" },
-        { rel: p.print_image, name: "印花图" },
-        { rel: p.original_image, name: "原主图" },
-      ]
-      for (const part of parts) {
-        if (!part.rel) continue
-        try {
-          const buf = await readFileRel(part.rel)
-          files[`images/${id}/${part.name}.${extOf(part.rel)}`] = [new Uint8Array(buf), { level: 0 }]
-        } catch {
-          // A missing file only drops that image from the zip.
-        }
+    const add = async (dir: string, name: string, rel: string | null) => {
+      if (!rel) return
+      try {
+        const buf = await readFileRel(rel)
+        files[`images/${dir}/${name}.${extOf(rel)}`] = [new Uint8Array(buf), { level: 0 }]
+      } catch {
+        // A missing file only drops that image from the zip.
       }
     }
+    for (const l of ready) {
+      const id = mainId(l.product, l.garment.id)
+      for (const v of l.variants) await add(id, `模特图-${v.color}`, v.rel)
+      await add(id, "印花图", l.product.print_image)
+      await add(id, "原主图", l.product.original_image)
+    }
   }
-  return { zip: zipSync(files), exported: ready.length, skipped: products.length - ready.length }
+  return { zip: zipSync(files), exported: new Set(ready.map((l) => l.product.id)).size, listings: ready.length }
 }

@@ -4,6 +4,7 @@ import sharp from "sharp"
 import { explainAiError, imageModel, textModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Side, type Tone } from "./db"
 import { readFileRel, saveFile } from "./files"
+import { colorOf, garmentOf, modelColor } from "./garments"
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 
@@ -143,37 +144,36 @@ const LOOKS = [
   "Mixed European, buzz cut, trimmed stubble, broad shoulders",
 ]
 
-function modelPrompt(tone: Tone, side: Side, index: number): string {
-  const tee = tone === "black" ? "solid pure black" : "solid pure white"
-  const look = LOOKS[index % LOOKS.length]
+function modelPrompt(garmentId: string, colorName: string, side: Side, index: number): string {
+  const g = garmentOf(garmentId)
+  const color = colorOf(colorName)
+  const male = g.person.includes("male model") && !g.person.includes("female")
+  const pronoun = male ? "He" : "She"
+  const look = male ? ` (${LOOKS[index % LOOKS.length]})` : ""
   const blankArea = side === "back" ? "a completely blank flat upper back" : "a completely blank flat chest area"
   const pose =
     side === "back"
-      ? "Back view: he stands with his back to the camera, the full back of the T-shirt facing the viewer, head facing forward so only the back of his head and hair are visible, arms relaxed at the sides, framed from head to mid-thigh with the back centered."
+      ? `Back view: ${pronoun.toLowerCase()} stands with the back to the camera, the full back of the garment facing the viewer, head facing forward so only the back of the head and hair are visible, arms relaxed at the sides, framed from head to mid-thigh with the back centered.`
       : "Front view, facing the camera, arms relaxed at the sides, confident calm expression, framed from head to mid-thigh with the torso centered."
   return [
-    `Professional fashion e-commerce photo of a very handsome, tall, athletic Western male model in his late 20s (${look}).`,
-    `He wears a plain ${tee} short-sleeve crew-neck cotton T-shirt, regular fit, with absolutely NO print, NO logo, NO text and NO graphic on the shirt - ${blankArea}.`,
+    `Professional fashion e-commerce photo of a ${g.person}${look}.`,
+    `${pronoun} wears ${g.wear.replaceAll("{color}", color.en)}, with absolutely NO print, NO logo, NO text and NO graphic on the garment - ${blankArea}.`,
     pose,
     "Premium high-end studio lighting, soft light-grey seamless backdrop, sharp focus, realistic skin and fabric texture, magazine quality, 3:4 portrait.",
   ].join(" ")
 }
 
-// Default print spot on a fresh model; chest for the front, between the shoulder blades for the back.
-const SPOT: Record<Side, { py: number; pw: number }> = {
-  front: { py: 0.42, pw: 0.32 },
-  back: { py: 0.25, pw: 0.42 },
-}
-
-export async function generateBlankModel(tone: Tone, side: Side = "front"): Promise<BlankModel> {
-  const count = (
-    db().prepare("SELECT COUNT(*) AS c FROM blank_models WHERE tone = ? AND side = ?").get(tone, side) as { c: number }
-  ).c
+export async function generateBlankModel(garmentId: string, colorName: string, side: Side = "front"): Promise<BlankModel> {
+  const g = garmentOf(garmentId)
+  const color = colorOf(colorName)
+  const tone: Tone = color.dark ? "black" : "white"
+  const spot = side === "back" ? g.back : g.front
+  const count = listBlankModels().filter((m) => m.garment === g.id && modelColor(m) === color.name && m.side === side).length
   let image
   try {
     ;({ image } = await generateImage({
       model: imageModel(),
-      prompt: modelPrompt(tone, side, count),
+      prompt: modelPrompt(g.id, color.name, side, count),
       aspectRatio: "3:4",
     }))
   } catch (e) {
@@ -181,8 +181,8 @@ export async function generateBlankModel(tone: Tone, side: Side = "front"): Prom
   }
   const buffer = await sharp(Buffer.from(image.uint8Array)).jpeg({ quality: 92 }).toBuffer()
   const info = db()
-    .prepare("INSERT INTO blank_models (tone, side, image, py, pw, created_at) VALUES (?, ?, '', ?, ?, ?)")
-    .run(tone, side, SPOT[side].py, SPOT[side].pw, now())
+    .prepare("INSERT INTO blank_models (tone, side, garment, color, image, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, ?, ?)")
+    .run(tone, side, g.id, color.name, spot.py, spot.pw, now())
   const id = Number(info.lastInsertRowid)
   const rel = await saveFile("blank", id, buffer, "jpg")
   db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(rel, id)
@@ -219,11 +219,11 @@ export async function detectSide(original: Buffer): Promise<Side> {
   }
 }
 
-export function pickBlankModel(tone: Tone, side: Side, preferId?: number | null): BlankModel | undefined {
-  const models = listBlankModels().filter((m) => m.tone === tone && m.side === side && m.enabled)
+export function pickBlankModel(garmentId: string, colorName: string, side: Side, preferId?: number | null): BlankModel | undefined {
+  const models = listBlankModels().filter((m) => m.garment === garmentId && modelColor(m) === colorName && m.side === side && m.enabled)
   if (!models.length) return undefined
   if (preferId) {
-    const hit = listBlankModels().find((m) => m.id === preferId)
+    const hit = models.find((m) => m.id === preferId)
     if (hit) return hit
   }
   // Least-used first so products spread across the model library.
@@ -239,8 +239,9 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer): Promi
 
   const trimmed = await extractInk(printPng)
   const printW = Math.max(40, Math.round(blank.pw * W))
+  const g = garmentOf(blank.garment)
   const resized = sharp(trimmed)
-    .resize({ width: printW, height: Math.round(H * (blank.side === "back" ? 0.42 : 0.3)), fit: "inside", kernel: "lanczos3" })
+    .resize({ width: printW, height: Math.round(H * (blank.side === "back" ? g.back.maxH : g.front.maxH)), fit: "inside", kernel: "lanczos3" })
     .sharpen({ sigma: 0.7, m1: 0.8, m2: 1.4 })
   const { data: pr, info: pi } = await resized.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 

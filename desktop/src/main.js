@@ -9,10 +9,12 @@ const collector = { ...require('./generated/collector.json') }
 const { LINGTU_NAME, manifestOf, downloadLingtu, pickLingtu } = require('./lingtu.js')
 const BUNDLED_SCRIPT_VERSION = collector.version
 
+// Used when a build was made without LICENSE_SERVER, which left clients with no server to verify keys or fetch scripts from.
+const DEFAULT_LICENSE_SERVER = 'https://quan-zi-dong-cai-ji-kou-tu-mo-te-sh.vercel.app'
 // Several candidates so a single protected or renamed domain cannot lock every client out.
 const LICENSE_SERVERS = [
   ...new Set(
-    [process.env.TM_LICENSE_SERVER, collector.licenseServer]
+    [process.env.TM_LICENSE_SERVER, collector.licenseServer, DEFAULT_LICENSE_SERVER]
       .filter(Boolean)
       .map((u) => String(u).replace(/\/+$/, '')),
   ),
@@ -336,6 +338,10 @@ async function startHost() {
       PORT: String(port),
       HOSTNAME: '0.0.0.0',
       POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
+      // The host uploads export images to the public image service on the license server; it authenticates with the user's key.
+      ...(activeKey ? { TM_LICENSE_KEY: activeKey } : {}),
+      TM_MACHINE_ID: machineId(),
+      TM_LICENSE_SERVERS: LICENSE_SERVERS.join(','),
       ...(enginePort
         ? { POD_ENGINE_URL: 'http://127.0.0.1:' + enginePort, POD_ENGINE_LOG: path.join(app.getPath('userData'), 'engine.log') }
         : {}),
@@ -421,6 +427,7 @@ function enterApp(key) {
 
 const RELEASE_API = 'https://api.github.com/repos/vsiang-gif/tm-/releases/tags/desktop-latest'
 const RELEASE_PAGE = 'https://github.com/vsiang-gif/tm-/releases/tag/desktop-latest'
+const SCRIPT_ASSET_URL = 'https://github.com/vsiang-gif/tm-/releases/download/desktop-latest/collector.user.js'
 const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000
 
 function patchSettings(patch) {
@@ -472,9 +479,11 @@ function loadScriptOverride() {
 
 async function fetchLatestScript() {
   let lastErr
-  for (const base of LICENSE_SERVERS) {
+  // The public release asset needs no login and no running license server, so it goes first.
+  const sources = [SCRIPT_ASSET_URL, ...LICENSE_SERVERS.map((base) => base + '/collector.user.js')]
+  for (const src of sources) {
     try {
-      const res = await net.fetch(base + '/collector.user.js?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache' } })
+      const res = await net.fetch(src + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'MT-Collector' } })
       if (!res.ok) throw new Error('HTTP ' + res.status)
       const code = await res.text()
       const end = code.indexOf('// ==/UserScript==')

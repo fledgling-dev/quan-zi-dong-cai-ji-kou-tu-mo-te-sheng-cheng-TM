@@ -15,7 +15,7 @@ export function LoginForm() {
         管理密码
         <input name="password" type="password" autoComplete="current-password" required className={input} />
       </label>
-      <p className="text-xs text-muted-foreground">未设置 ADMIN_PASSWORD 时，使用主机的访问密钥作为管理密码。</p>
+      <p className="text-xs text-muted-foreground">管理密码就是项目环境变量 ADMIN_PASSWORD 的值。</p>
       {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
       <button type="submit" disabled={pending} className={primary}>
         {pending ? "登录中…" : "登录"}

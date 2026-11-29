@@ -18,9 +18,10 @@ const COOKIE = "pod_admin"
 
 export async function isAdmin() {
   const c = (await cookies()).get(COOKIE)?.value
-  if (!c) return false
+  const token = adminToken()
+  if (!c || !token) return false
   const a = Buffer.from(c)
-  const b = Buffer.from(adminToken())
+  const b = Buffer.from(token)
   return a.length === b.length && crypto.timingSafeEqual(a, b)
 }
 
@@ -29,11 +30,14 @@ async function requireAdmin() {
 }
 
 export async function login(_prev: FormState, form: FormData): Promise<FormState> {
+  const expected = adminPassword()
+  const token = adminToken()
+  if (!expected || !token) return { error: "还没有设置管理密码：请在 v0 的 Vars 里添加 ADMIN_PASSWORD" }
   const pw = String(form.get("password") ?? "")
   const a = Buffer.from(pw)
-  const b = Buffer.from(adminPassword())
+  const b = Buffer.from(expected)
   if (!pw || a.length !== b.length || !crypto.timingSafeEqual(a, b)) return { error: "管理密码错误" }
-  ;(await cookies()).set(COOKIE, adminToken(), { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 60 * 60 * 24 * 7 })
+  ;(await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: "lax", path: "/admin", maxAge: 60 * 60 * 24 * 7 })
   revalidatePath("/admin")
   return null
 }
@@ -54,7 +58,7 @@ export async function create(_prev: FormState, form: FormData): Promise<FormStat
   if (!Number.isFinite(days) || days < 0 || days > 3650) return { error: "有效天数需在 0–3650 之间（0 = 永久）" }
   if (custom && !/^[A-Za-z0-9-]{6,64}$/.test(custom)) return { error: "自定义卡密只能含字母、数字和横线，6–64 位" }
   try {
-    const code = createLicense({ note, maxDevices, days, code: custom || undefined })
+    const code = await createLicense({ note, maxDevices, days, code: custom || undefined })
     revalidatePath("/admin")
     return { created: code }
   } catch (e) {
@@ -71,16 +75,16 @@ async function idOf(form: FormData) {
 
 export async function toggle(form: FormData) {
   const id = await idOf(form)
-  setRevoked(id, form.get("revoke") === "1")
+  await setRevoked(id, form.get("revoke") === "1")
   revalidatePath("/admin")
 }
 
 export async function resetDevices(form: FormData) {
-  resetLicenseDevices(await idOf(form))
+  await resetLicenseDevices(await idOf(form))
   revalidatePath("/admin")
 }
 
 export async function remove(form: FormData) {
-  deleteLicense(await idOf(form))
+  await deleteLicense(await idOf(form))
   revalidatePath("/admin")
 }

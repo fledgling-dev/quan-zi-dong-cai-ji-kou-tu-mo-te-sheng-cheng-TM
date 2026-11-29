@@ -3,14 +3,17 @@ import { NextResponse } from "next/server"
 import { db, now } from "@/lib/db"
 import { detectShirtTone } from "@/lib/compose"
 import { saveFile } from "@/lib/files"
+import { COLOR_NAMES, DEFAULT_GARMENT, colorOf, garmentOf, toneColor } from "@/lib/garments"
 
 export const maxDuration = 120
 
 // Adds the user's own blank-tee model photos. tone=auto reads the chest area to guess black or white.
 export async function POST(req: Request) {
   const form = await req.formData()
-  const toneField = String(form.get("tone") || "auto")
+  const colorField = String(form.get("color") || "auto")
+  const garment = garmentOf(String(form.get("garment") || DEFAULT_GARMENT))
   const side = form.get("side") === "back" ? "back" : "front"
+  const spot = side === "back" ? garment.back : garment.front
   const files = form.getAll("files").filter((f): f is File => f instanceof File)
   if (!files.length) return NextResponse.json({ error: "没有选择图片" }, { status: 400 })
   const added: number[] = []
@@ -22,10 +25,12 @@ export async function POST(req: Request) {
         .flatten({ background: "#ffffff" })
         .jpeg({ quality: 92 })
         .toBuffer()
-      const tone = toneField === "black" || toneField === "white" ? toneField : await detectShirtTone(jpeg)
+      const picked = COLOR_NAMES.includes(colorField) ? colorOf(colorField) : null
+      const tone = picked ? (picked.dark ? "black" : "white") : await detectShirtTone(jpeg)
+      const color = picked ? picked.name : toneColor(tone)
       const info = db()
-        .prepare("INSERT INTO blank_models (tone, side, image, name, source, py, pw, created_at) VALUES (?, ?, '', ?, 'upload', ?, ?, ?)")
-        .run(tone, side, file.name.replace(/\.[^.]+$/, "").slice(0, 40), side === "back" ? 0.25 : 0.36, side === "back" ? 0.42 : 0.34, now())
+        .prepare("INSERT INTO blank_models (tone, side, garment, color, image, name, source, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, 'upload', ?, ?, ?)")
+        .run(tone, side, garment.id, color, file.name.replace(/\.[^.]+$/, "").slice(0, 40), spot.py, spot.pw, now())
       const id = Number(info.lastInsertRowid)
       db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(await saveFile("blank", id, jpeg, "jpg"), id)
       added.push(id)
