@@ -30,6 +30,7 @@ let hostKey = ''
 // Set once the bundled host server is running; the collector then talks to it instead of the license server.
 let localHost = null
 let hostProc = null
+let hostError = ''
 let hostWin = null
 let unlocked = false
 let attempts = 0
@@ -319,14 +320,40 @@ function startEngine(port, host) {
 }
 
 // The host is the same Next.js app that runs on Vercel, started with Electron's own Node runtime so nothing else needs installing.
-async function startHost() {
-  if (localHost) return localHost
+function hostLogTail() {
+  try {
+    const text = fs.readFileSync(path.join(app.getPath('userData'), 'host.log'), 'utf8').trim()
+    return text.split(/\r?\n/).filter(Boolean).slice(-8).join(' / ').slice(-500)
+  } catch {
+    return ''
+  }
+}
+
+let hostStarting = null
+function startHost() {
+  if (localHost) return Promise.resolve(localHost)
+  if (!hostStarting) {
+    hostStarting = startHostOnce()
+      .catch((e) => {
+        hostError = '主机启动出错：' + (e && e.message ? e.message : String(e))
+        stopHost()
+        return null
+      })
+      .finally(() => {
+        hostStarting = null
+      })
+  }
+  return hostStarting
+}
+
+async function startHostOnce() {
   if (!hostBundled()) return null
+  hostError = ''
   const dir = bundledHostDir()
   const port = await freePort(HOST_PORT)
   const enginePort = engineExe() ? await freePort(ENGINE_PORT) : 0
   const aiKey = gatewayKey()
-  const systemProxy = await detectProxy()
+  const systemProxy = await detectProxy().catch(() => '')
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,
     windowsHide: true,
@@ -350,27 +377,45 @@ async function startHost() {
     },
   })
   hostProc = proc
-  proc.on('exit', () => {
+  let exitInfo = ''
+  let spawnError = ''
+  proc.on('error', (e) => {
+    spawnError = e && e.message ? e.message : String(e)
+  })
+  proc.on('exit', (code, signal) => {
+    exitInfo = '退出码 ' + (code ?? signal ?? '未知')
     if (hostProc === proc) {
       hostProc = null
       localHost = null
     }
   })
   const url = 'http://127.0.0.1:' + port
-  for (let i = 0; i < 80 && hostProc === proc; i++) {
+  let lastStatus = ''
+  // First launch after an update can be slow (antivirus scans every new file), so wait up to two minutes.
+  for (let i = 0; i < 240 && hostProc === proc && !spawnError; i++) {
     try {
       const res = await net.fetch(url + '/api/products')
       if (res.ok) {
         const data = await res.json()
         if (data.accessKey) {
           localHost = { url, port, key: String(data.accessKey) }
+          hostError = ''
           if (enginePort) startEngine(enginePort, localHost)
           return localHost
         }
+        lastStatus = '接口没有返回访问密钥'
+      } else {
+        lastStatus = '接口返回 HTTP ' + res.status
       }
-    } catch {}
+    } catch (e) {
+      lastStatus = '连接不上主机端口'
+    }
     await new Promise((r) => setTimeout(r, 500))
   }
+  const tail = hostLogTail()
+  hostError = spawnError
+    ? '无法启动主机进程：' + spawnError
+    : (exitInfo ? '主机进程已退出（' + exitInfo + '）' : '主机在 2 分钟内没有就绪（' + lastStatus + '）') + (tail ? '：' + tail : '')
   stopHost()
   return null
 }
@@ -1227,9 +1272,22 @@ ipcMain.handle('ui:host-info', () => {
     url: localHost ? localHost.url : '',
     lan: localHost ? 'http://' + lanAddress() + ':' + localHost.port : '',
     hasAiKey: Boolean(gatewayKey()),
+    starting: Boolean(hostStarting),
+    error: hostError,
   }
 })
-ipcMain.handle('ui:host-open', () => unlocked && openHostConsole())
+ipcMain.handle('ui:host-open', async () => {
+  if (!unlocked) return false
+  if (!localHost) await startHost()
+  return openHostConsole()
+})
+ipcMain.handle('ui:host-restart', async () => {
+  if (!unlocked) return false
+  stopHost()
+  hostWin?.close()
+  await startHost()
+  return Boolean(localHost)
+})
 ipcMain.handle('ui:host-ai-key', async (_e, key) => {
   if (!unlocked) return false
   saveGatewayKey(key)
