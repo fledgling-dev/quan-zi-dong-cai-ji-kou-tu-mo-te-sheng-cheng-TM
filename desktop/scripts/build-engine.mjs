@@ -22,13 +22,25 @@ function run(cmd, args, cwd) {
 rmSync(work, { recursive: true, force: true })
 rmSync(out, { recursive: true, force: true })
 
+// GitHub release downloads occasionally answer with a transient error from CI runners, so retry before giving up.
 async function download(url) {
-  const res = await fetch(url, { redirect: 'follow' })
-  if (!res.ok) {
-    console.error('下载失败 ' + url + '：HTTP ' + res.status)
-    process.exit(1)
+  const attempts = 5
+  let lastError = ''
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    try {
+      const res = await fetch(url, { redirect: 'follow' })
+      if (res.ok) return Buffer.from(await res.arrayBuffer())
+      lastError = 'HTTP ' + res.status
+    } catch (e) {
+      lastError = e && e.message ? e.message : String(e)
+    }
+    if (attempt < attempts) {
+      console.warn(`下载失败 ${url}：${lastError}（第 ${attempt}/${attempts} 次），${attempt * 10} 秒后重试`)
+      await new Promise((resolve) => setTimeout(resolve, attempt * 10000))
+    }
   }
-  return Buffer.from(await res.arrayBuffer())
+  console.error('下载失败 ' + url + '：' + lastError)
+  process.exit(1)
 }
 
 if (process.platform === 'win32') {
