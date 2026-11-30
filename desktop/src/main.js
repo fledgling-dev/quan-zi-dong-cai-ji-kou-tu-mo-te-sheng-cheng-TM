@@ -346,6 +346,21 @@ function startHost() {
   return hostStarting
 }
 
+// sharp's .node loads libvips-*.dll from its own folder. Next resolves it through a \\?\ path, and Windows does not search
+// the module's folder for dependencies in that form ("The specified module could not be found"), so put the folder on PATH.
+function nativeLibDirs(hostDir) {
+  return [path.join(hostDir, 'node_modules'), path.join(hostDir, 'next-host', 'node_modules')]
+    .map((root) => path.join(root, '@img', 'sharp-win32-x64', 'lib'))
+    .filter((lib) => fs.existsSync(lib))
+}
+
+function withNativeLibPath(env, hostDir) {
+  const dirs = nativeLibDirs(hostDir)
+  if (!dirs.length) return env
+  const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH'
+  return { ...env, [key]: dirs.join(path.delimiter) + path.delimiter + (env[key] || '') }
+}
+
 async function startHostOnce() {
   if (!hostBundled()) return null
   hostError = ''
@@ -358,7 +373,7 @@ async function startHostOnce() {
     cwd: dir,
     windowsHide: true,
     stdio: ['ignore', logFd('host.log'), logFd('host.log')],
-    env: {
+    env: withNativeLibPath({
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
@@ -374,7 +389,7 @@ async function startHostOnce() {
         : {}),
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
       ...(systemProxy ? { POD_SYSTEM_PROXY: systemProxy } : {}),
-    },
+    }, dir),
   })
   hostProc = proc
   let exitInfo = ''
