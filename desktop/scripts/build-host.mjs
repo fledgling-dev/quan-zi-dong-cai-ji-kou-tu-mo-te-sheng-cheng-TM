@@ -9,12 +9,22 @@ const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..', '..')
 const out = join(here, '..', 'host')
 
-const run = spawnSync('npx', ['--yes', 'next', 'build'], {
-  cwd: root,
-  stdio: 'inherit',
-  shell: true,
-  env: { ...process.env, POD_STANDALONE: '1', NEXT_TELEMETRY_DISABLED: '1' },
-})
+// next/font/google downloads fonts at build time; fonts.gstatic.com occasionally answers 500, so retry the build.
+const attempts = 3
+let run
+for (let attempt = 1; attempt <= attempts; attempt++) {
+  run = spawnSync('npx', ['--yes', 'next', 'build'], {
+    cwd: root,
+    stdio: 'inherit',
+    shell: true,
+    env: { ...process.env, POD_STANDALONE: '1', NEXT_TELEMETRY_DISABLED: '1' },
+  })
+  if (run.status === 0) break
+  if (attempt < attempts) {
+    console.warn(`next build 失败（第 ${attempt}/${attempts} 次），15 秒后重试`)
+    await new Promise((resolve) => setTimeout(resolve, 15000))
+  }
+}
 if (run.status !== 0) process.exit(run.status ?? 1)
 
 const standalone = join(root, 'next-host', 'standalone')
