@@ -54,6 +54,24 @@ mkdirSync(dirname(target), { recursive: true })
 cpSync(join(tmp, 'package'), target, { recursive: true })
 rmSync(tmp, { recursive: true, force: true })
 
+// Standalone tracing also leaves its own stripped copy (only the .node file) in the pnpm store, and flatten-host keeps
+// whichever copy it meets first. Overwrite every other copy with the complete package so none of them can win.
+const strippedCopies = []
+if (existsSync(store)) {
+  for (const entry of readdirSync(store)) {
+    if (!entry.startsWith('@img+sharp-win32-x64')) continue
+    const copy = join(store, entry, 'node_modules', '@img', 'sharp-win32-x64')
+    if (existsSync(copy) && copy !== target) strippedCopies.push(copy)
+  }
+}
+const topLevelCopy = join(modules, '@img', 'sharp-win32-x64')
+if (existsSync(topLevelCopy) && topLevelCopy !== target) strippedCopies.push(topLevelCopy)
+for (const copy of strippedCopies) {
+  rmSync(copy, { recursive: true, force: true })
+  cpSync(target, copy, { recursive: true })
+  console.log(`已覆盖残缺副本 ${copy}`)
+}
+
 // The Linux binaries are dead weight inside a Windows installer.
 const imgDir = join(siblings, '@img')
 for (const dir of readdirSync(imgDir)) {
