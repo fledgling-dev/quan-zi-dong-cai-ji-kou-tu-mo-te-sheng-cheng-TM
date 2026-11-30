@@ -361,41 +361,50 @@ function withNativeLibPath(env, hostDir) {
   return { ...env, [key]: dirs.join(path.delimiter) + path.delimiter + (env[key] || '') }
 }
 
-// Loading libvips by absolute path before anything else makes Windows reuse the already-loaded module when sharp's .node asks for it,
-// so it no longer depends on the DLL search path at all.
-function writeHostPreload(hostDir) {
-  const file = path.join(app.getPath('userData'), 'host-preload.cjs')
-  const dirs = nativeLibDirs(hostDir).map((d) => d.replace(/\\/g, '/'))
-  const code = [
-    "const fs = require('fs')",
-    'for (const dir of ' + JSON.stringify(dirs) + ') {',
-    '  let names = []',
-    '  try { names = fs.readdirSync(dir).filter((n) => /^libvips.*\\.dll$/i.test(n)) } catch {}',
-    '  names.sort((a, b) => (/^libvips-42/i.test(a) ? -1 : /^libvips-42/i.test(b) ? 1 : 0))',
-    '  for (const n of names) { try { process.dlopen({ exports: {} }, dir + "/" + n) } catch {} }',
-    '}',
-    '',
-  ].join('\n')
-  try {
-    fs.writeFileSync(file, code)
-    return file
-  } catch {
-    return ''
+// The executable's own folder is always part of the DLL search path, even when the process restricts the default directories
+// (Electron does, and a DLL loaded through process.dlopen is released again when it is not a Node addon, so preloading cannot help).
+// The installer already ships libvips next to the exe; this copies it there for builds that did not.
+function ensureLibvipsBesideExe(hostDir) {
+  const exeDir = path.dirname(process.execPath)
+  for (const lib of nativeLibDirs(hostDir)) {
+    let names = []
+    try {
+      names = fs.readdirSync(lib).filter((n) => /^libvips.*\.dll$/i.test(n))
+    } catch {}
+    for (const n of names) {
+      const from = path.join(lib, n)
+      const to = path.join(exeDir, n)
+      try {
+        if (fs.existsSync(to) && fs.statSync(to).size === fs.statSync(from).size) continue
+        fs.copyFileSync(from, to)
+      } catch {}
+    }
   }
 }
 
-// Runs sharp's loader in the same environment as the host so the real error reaches the UI instead of a bare HTTP 500.
-function probeSharp(hostDir, env, preload) {
+// Runs sharp's loader in the same environment as the host. When it fails, loads every DLL on its own and reports which one is the problem.
+function probeSharp(hostDir, env) {
   const script = [
     "const fs = require('fs'), path = require('path')",
     'const roots = [path.join(process.cwd(), "next-host", "node_modules"), path.join(process.cwd(), "node_modules")]',
     'let dir = ""',
     'for (const r of roots) { try { const n = fs.readdirSync(r).find((d) => /^sharp(-|$)/.test(d)); if (n) { dir = path.join(r, n); break } } catch {} }',
     'if (!dir) { console.log("没有找到 sharp 目录"); process.exit(0) }',
-    'try { require(dir); console.log("sharp 加载正常") } catch (e) { console.log("sharp 加载失败：" + String(e && e.message || e).split("\\n").slice(0, 3).join(" ")) }',
+    'try { require(dir); console.log("sharp 加载正常"); process.exit(0) } catch (e) { console.log("sharp 加载失败：" + String(e && e.message || e).split("\\n").slice(0, 2).join(" ")) }',
+    'const exeDir = path.dirname(process.execPath)',
+    'const lib = [path.join(process.cwd(), "node_modules"), path.join(process.cwd(), "next-host", "node_modules")].map((r) => path.join(r, "@img", "sharp-win32-x64", "lib")).find((p) => fs.existsSync(p))',
+    'if (!lib) { console.log("；没有找到 @img/sharp-win32-x64/lib"); process.exit(0) }',
+    'const out = []',
+    'for (const n of fs.readdirSync(lib)) {',
+    '  const f = path.join(lib, n); let size = 0; try { size = fs.statSync(f).size } catch {}',
+    '  let res = "可加载"',
+    '  if (/\\.(dll|node)$/i.test(n)) { try { process.dlopen({ exports: {} }, f) } catch (e) { const m = String(e && e.message || e); res = /self-register|napi_register|undefined symbol/i.test(m) ? "可加载" : m.split("\\n")[0].slice(0, 80) } }',
+    '  out.push(n + "(" + size + "字节):" + res + (fs.existsSync(path.join(exeDir, n)) ? "，exe旁已有" : "，exe旁没有"))',
+    '}',
+    'console.log("；逐个检查：" + out.join(" ｜ "))',
   ].join('\n')
   try {
-    const r = spawnSync(process.execPath, [...(preload ? ['-r', preload] : []), '-e', script], {
+    const r = spawnSync(process.execPath, ['-e', script], {
       cwd: hostDir,
       env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
       windowsHide: true,
@@ -416,7 +425,7 @@ async function startHostOnce() {
   const enginePort = engineExe() ? await freePort(ENGINE_PORT) : 0
   const aiKey = gatewayKey()
   const systemProxy = await detectProxy().catch(() => '')
-  const preload = writeHostPreload(dir)
+  ensureLibvipsBesideExe(dir)
   const hostEnv = withNativeLibPath({
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
@@ -434,7 +443,7 @@ async function startHostOnce() {
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
       ...(systemProxy ? { POD_SYSTEM_PROXY: systemProxy } : {}),
   }, dir)
-  const proc = spawn(process.execPath, [...(preload ? ['-r', preload] : []), path.join(dir, 'server.js')], {
+  const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,
     windowsHide: true,
     stdio: ['ignore', logFd('host.log'), logFd('host.log')],
@@ -478,7 +487,7 @@ async function startHostOnce() {
     await new Promise((r) => setTimeout(r, 500))
   }
   const tail = hostLogTail()
-  const probe = spawnError ? '' : probeSharp(dir, hostEnv, preload)
+  const probe = spawnError ? '' : probeSharp(dir, hostEnv)
   hostError = spawnError
     ? '无法启动主机进程：' + spawnError
     : (exitInfo ? '主机进程已退出（' + exitInfo + '）' : '主机在 2 分钟内没有就绪（' + lastStatus + '）') +

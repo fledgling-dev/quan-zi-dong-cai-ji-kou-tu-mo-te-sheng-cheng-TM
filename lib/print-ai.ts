@@ -1,5 +1,5 @@
 import { generateImage } from "ai"
-import sharp from "sharp"
+import sharp from "./sharp-lazy"
 import { explainAiError, imageModel } from "./ai-model"
 import { extractInk } from "./compose"
 import type { Tone } from "./db"

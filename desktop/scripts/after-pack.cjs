@@ -1,6 +1,6 @@
 // electron-builder drops any directory named node_modules from extraResources, so the host's dependencies never reach the
 // installed app. Copy them into the unpacked app after packing; the portable and installer targets are built from that folder.
-const { cpSync, existsSync } = require('node:fs')
+const { copyFileSync, cpSync, existsSync, readdirSync } = require('node:fs')
 const { join } = require('node:path')
 
 exports.default = async function afterPack(context) {
@@ -14,4 +14,11 @@ exports.default = async function afterPack(context) {
     cpSync(nested, join(context.appOutDir, 'resources', 'host', 'next-host', 'node_modules'), { recursive: true, dereference: true })
   }
   console.log('  • 主机依赖已拷入安装包 ' + target)
+
+  // sharp's .node imports libvips by name. The exe's own folder is the one place Windows always searches, so keep a copy there.
+  const sharpLib = join(target, '@img', 'sharp-win32-x64', 'lib')
+  const dlls = existsSync(sharpLib) ? readdirSync(sharpLib).filter((n) => /^libvips.*\.dll$/i.test(n)) : []
+  if (!dlls.length) throw new Error('没有找到 libvips DLL（@img/sharp-win32-x64/lib），Windows 版 sharp 没有注入成功')
+  for (const n of dlls) copyFileSync(join(sharpLib, n), join(context.appOutDir, n))
+  console.log('  • libvips 已放到 exe 同目录：' + dlls.join(', '))
 }

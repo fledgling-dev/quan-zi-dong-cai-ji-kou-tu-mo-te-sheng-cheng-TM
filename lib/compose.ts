@@ -1,6 +1,6 @@
 import { generateImage, generateText, Output } from "ai"
 import { z } from "zod"
-import sharp from "sharp"
+import sharp from "./sharp-lazy"
 import { explainAiError, imageModel, textModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Side, type Tone } from "./db"
 import { readFileRel, saveFile } from "./files"

@@ -1,6 +1,6 @@
 import { generateText, Output } from "ai"
 import { z } from "zod"
-import sharp from "sharp"
+import sharp from "./sharp-lazy"
 import { explainAiError, textModel } from "./ai-model"
 import { readFileRel } from "./files"
 import type { Product } from "./db"

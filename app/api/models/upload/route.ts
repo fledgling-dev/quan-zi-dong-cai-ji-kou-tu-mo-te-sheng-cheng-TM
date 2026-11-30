@@ -1,4 +1,4 @@
-import sharp from "sharp"
+import sharp from "@/lib/sharp-lazy"
 import { NextResponse } from "next/server"
 import { db, now } from "@/lib/db"
 import { detectShirtTone } from "@/lib/compose"
