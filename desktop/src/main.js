@@ -3,7 +3,7 @@ const path = require('node:path')
 const fs = require('node:fs')
 const os = require('node:os')
 const crypto = require('node:crypto')
-const { spawn } = require('node:child_process')
+const { spawn, spawnSync } = require('node:child_process')
 // Mutable copy: a newer script downloaded at runtime replaces code/version without reinstalling the app.
 const collector = { ...require('./generated/collector.json') }
 const { LINGTU_NAME, manifestOf, downloadLingtu, pickLingtu } = require('./lingtu.js')
@@ -361,6 +361,53 @@ function withNativeLibPath(env, hostDir) {
   return { ...env, [key]: dirs.join(path.delimiter) + path.delimiter + (env[key] || '') }
 }
 
+// Loading libvips by absolute path before anything else makes Windows reuse the already-loaded module when sharp's .node asks for it,
+// so it no longer depends on the DLL search path at all.
+function writeHostPreload(hostDir) {
+  const file = path.join(app.getPath('userData'), 'host-preload.cjs')
+  const dirs = nativeLibDirs(hostDir).map((d) => d.replace(/\\/g, '/'))
+  const code = [
+    "const fs = require('fs')",
+    'for (const dir of ' + JSON.stringify(dirs) + ') {',
+    '  let names = []',
+    '  try { names = fs.readdirSync(dir).filter((n) => /^libvips.*\\.dll$/i.test(n)) } catch {}',
+    '  names.sort((a, b) => (/^libvips-42/i.test(a) ? -1 : /^libvips-42/i.test(b) ? 1 : 0))',
+    '  for (const n of names) { try { process.dlopen({ exports: {} }, dir + "/" + n) } catch {} }',
+    '}',
+    '',
+  ].join('\n')
+  try {
+    fs.writeFileSync(file, code)
+    return file
+  } catch {
+    return ''
+  }
+}
+
+// Runs sharp's loader in the same environment as the host so the real error reaches the UI instead of a bare HTTP 500.
+function probeSharp(hostDir, env, preload) {
+  const script = [
+    "const fs = require('fs'), path = require('path')",
+    'const roots = [path.join(process.cwd(), "next-host", "node_modules"), path.join(process.cwd(), "node_modules")]',
+    'let dir = ""',
+    'for (const r of roots) { try { const n = fs.readdirSync(r).find((d) => /^sharp(-|$)/.test(d)); if (n) { dir = path.join(r, n); break } } catch {} }',
+    'if (!dir) { console.log("没有找到 sharp 目录"); process.exit(0) }',
+    'try { require(dir); console.log("sharp 加载正常") } catch (e) { console.log("sharp 加载失败：" + String(e && e.message || e).split("\\n").slice(0, 3).join(" ")) }',
+  ].join('\n')
+  try {
+    const r = spawnSync(process.execPath, [...(preload ? ['-r', preload] : []), '-e', script], {
+      cwd: hostDir,
+      env: { ...env, ELECTRON_RUN_AS_NODE: '1' },
+      windowsHide: true,
+      encoding: 'utf8',
+      timeout: 20000,
+    })
+    return String(r.stdout || r.stderr || r.error?.message || '').trim().slice(0, 400)
+  } catch (e) {
+    return String(e && e.message ? e.message : e)
+  }
+}
+
 async function startHostOnce() {
   if (!hostBundled()) return null
   hostError = ''
@@ -369,11 +416,8 @@ async function startHostOnce() {
   const enginePort = engineExe() ? await freePort(ENGINE_PORT) : 0
   const aiKey = gatewayKey()
   const systemProxy = await detectProxy().catch(() => '')
-  const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
-    cwd: dir,
-    windowsHide: true,
-    stdio: ['ignore', logFd('host.log'), logFd('host.log')],
-    env: withNativeLibPath({
+  const preload = writeHostPreload(dir)
+  const hostEnv = withNativeLibPath({
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
@@ -389,7 +433,12 @@ async function startHostOnce() {
         : {}),
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
       ...(systemProxy ? { POD_SYSTEM_PROXY: systemProxy } : {}),
-    }, dir),
+  }, dir)
+  const proc = spawn(process.execPath, [...(preload ? ['-r', preload] : []), path.join(dir, 'server.js')], {
+    cwd: dir,
+    windowsHide: true,
+    stdio: ['ignore', logFd('host.log'), logFd('host.log')],
+    env: hostEnv,
   })
   hostProc = proc
   let exitInfo = ''
@@ -420,7 +469,8 @@ async function startHostOnce() {
         }
         lastStatus = '接口没有返回访问密钥'
       } else {
-        lastStatus = '接口返回 HTTP ' + res.status
+        const body = await res.text().catch(() => '')
+        lastStatus = '接口返回 HTTP ' + res.status + (body ? ' ' + body.replace(/\s+/g, ' ').slice(0, 160) : '')
       }
     } catch (e) {
       lastStatus = '连接不上主机端口'
@@ -428,9 +478,12 @@ async function startHostOnce() {
     await new Promise((r) => setTimeout(r, 500))
   }
   const tail = hostLogTail()
+  const probe = spawnError ? '' : probeSharp(dir, hostEnv, preload)
   hostError = spawnError
     ? '无法启动主机进程：' + spawnError
-    : (exitInfo ? '主机进程已退出（' + exitInfo + '）' : '主机在 2 分钟内没有就绪（' + lastStatus + '）') + (tail ? '：' + tail : '')
+    : (exitInfo ? '主机进程已退出（' + exitInfo + '）' : '主机在 2 分钟内没有就绪（' + lastStatus + '）') +
+      (tail ? '：' + tail : '') +
+      (probe ? ' ｜自检：' + probe : '')
   stopHost()
   return null
 }
