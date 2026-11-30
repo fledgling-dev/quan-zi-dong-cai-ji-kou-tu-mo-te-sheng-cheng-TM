@@ -74,6 +74,18 @@ jobs:
         run: |
           Write-Host "::warning::未设置 RELEASE_TOKEN，新版没有发布到 vsiang-gif/tm- 的 desktop-latest，客户端无法自动更新。请在仓库 Settings > Secrets and variables > Actions 里添加 RELEASE_TOKEN。"
 
+      # Fallback so the installers are always downloadable as plain .exe files from this repo's Releases page,
+      # even when RELEASE_TOKEN is not configured (the built-in GITHUB_TOKEN can write to this repo).
+      - name: Publish to this repo's release "desktop-build-latest"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: desktop-build-latest
+          name: MT采集器 Windows 最新构建
+          body: 每次构建自动更新。下载 portable.exe 双击即用，或下载 setup.exe 安装。
+          files: |
+            desktop/dist/*.exe
+          make_latest: false
+
       # The desktop app checks the public repo vsiang-gif/tm- for updates; this private repo's token cannot write there,
       # so a personal access token with Contents write access to it must be stored as the RELEASE_TOKEN secret.
       - name: Publish to release "desktop-latest"
