@@ -124,6 +124,7 @@ export const COLORS: PodColor[] = [
   { name: "藏青色", en: "navy blue", hex: "#1b2a4a", dark: true },
   { name: "绿色", en: "forest green", hex: "#2e7d4f", dark: true },
   { name: "橙色", en: "bright orange", hex: "#f28c28", dark: false },
+  { name: "灰色", en: "medium heather grey", hex: "#9a9da2", dark: false },
   { name: "深灰色", en: "dark charcoal grey", hex: "#4a4d52", dark: true },
   { name: "雾霾蓝", en: "muted dusty haze blue (grey-blue)", hex: "#8fa6b8", dark: false },
   { name: "卡其色", en: "khaki beige", hex: "#c3b091", dark: false },
