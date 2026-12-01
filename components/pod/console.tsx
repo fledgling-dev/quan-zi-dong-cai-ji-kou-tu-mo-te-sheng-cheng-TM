@@ -5,6 +5,7 @@ import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { call, fetcher, LANGS, type Overview } from "./api"
 import { AddProduct } from "./add-product"
+import { BatchTryOn } from "./batch-tryon"
 import { CollectorControl, CollectorData } from "./collector-control"
 import { CollectorSettings } from "./collector-settings"
 import { InboxPanel } from "./inbox-panel"
@@ -56,8 +57,10 @@ export function Console() {
     mutate()
   }
 
+  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}`
+
   async function selectEverything() {
-    const all = await fetcher("/api/products?size=1&ids=1")
+    const all = await fetcher(`/api/products?size=1&ids=1${scopeQuery}`)
     setSelected(new Set<number>(all.allIds ?? []))
   }
 
@@ -222,9 +225,14 @@ export function Console() {
                   />
                   选择本页（已选 {selected.size}）
                 </label>
-                {unfiltered && counts.total > products.length && (
+                {total > products.length && (
                   <Button size="sm" variant="ghost" onClick={selectEverything}>
-                    选择全部 {counts.total} 个
+                    {unfiltered ? `选择全部 ${total} 个` : `选中搜索结果全部 ${total} 个`}
+                  </Button>
+                )}
+                {selected.size > 0 && (
+                  <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+                    取消选择
                   </Button>
                 )}
                 <Button
@@ -253,6 +261,12 @@ export function Console() {
                   清空商品库
                 </Button>
               </div>
+              <BatchTryOn
+                selectedIds={[...selected]}
+                models={blankModels}
+                scopeQuery={scopeQuery}
+                onDone={() => mutate()}
+              />
               <TemuExport selectedIds={[...selected]} total={counts.total} />
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {products.map((p) => (

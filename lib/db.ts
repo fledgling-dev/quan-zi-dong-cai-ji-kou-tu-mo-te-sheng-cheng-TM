@@ -290,8 +290,7 @@ export type ProductQuery = {
   hasPrint?: boolean
 }
 
-// 商品库可能有上百万条，列表一律分页，筛选和搜索都在数据库里做。
-export function queryProducts(o: ProductQuery): { rows: Product[]; total: number } {
+function productClause(o: ProductQuery): { clause: string; args: (string | number)[] } {
   const where: string[] = []
   const args: (string | number)[] = []
   const q = (o.q ?? "").trim()
@@ -311,7 +310,12 @@ export function queryProducts(o: ProductQuery): { rows: Product[]; total: number
     args.push(o.status)
   }
   if (o.hasPrint) where.push("print_image IS NOT NULL")
-  const clause = where.length ? `WHERE ${where.join(" AND ")}` : ""
+  return { clause: where.length ? `WHERE ${where.join(" AND ")}` : "", args }
+}
+
+// 商品库可能有上百万条，列表一律分页，筛选和搜索都在数据库里做。
+export function queryProducts(o: ProductQuery): { rows: Product[]; total: number } {
+  const { clause, args } = productClause(o)
   const size = Math.min(200, Math.max(1, Math.floor(o.size ?? 24)))
   const page = Math.max(1, Math.floor(o.page ?? 1))
   const total = (db().prepare(`SELECT COUNT(*) AS n FROM products ${clause}`).get(...args) as { n: number }).n
@@ -330,8 +334,12 @@ export function productCounts(): { total: number; pending: number; failed: numbe
   return r
 }
 
-export function productIds(): number[] {
-  return (db().prepare("SELECT id FROM products ORDER BY id DESC").all() as { id: number }[]).map((r) => r.id)
+// 当前搜索/筛选条件下的全部商品 id，整套选中用；hasPrint 只取已经抠出印花、能直接试穿的。
+export function productIds(o: ProductQuery = {}): number[] {
+  const { clause, args } = productClause(o)
+  return (db().prepare(`SELECT id FROM products ${clause} ORDER BY id DESC`).all(...args) as { id: number }[]).map(
+    (r) => r.id,
+  )
 }
 
 export function listBlankModels(): BlankModel[] {

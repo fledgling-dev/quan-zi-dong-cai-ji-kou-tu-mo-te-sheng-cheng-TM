@@ -42,7 +42,9 @@ export async function GET(req: Request) {
     blankModels: listBlankModels(),
     settings: getSettings(),
     accessKey: getAccessKey(),
-    ...(u.searchParams.get("ids") === "1" ? { allIds: productIds() } : {}),
+    ...(u.searchParams.get("ids") === "1"
+      ? { allIds: productIds({ q, status, hasPrint: u.searchParams.get("printed") === "1" }) }
+      : {}),
   })
 }
 
