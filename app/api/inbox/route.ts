@@ -22,18 +22,20 @@ export async function POST(req: Request) {
     action?: "move" | "delete"
     ids?: number[]
     all?: boolean
-    modelIds?: number[]
+    targets?: string[]
   }
   const scope = { ids: toIds(body.ids), all: body.all === true }
   try {
     if (body.action === "delete") {
       return NextResponse.json({ ok: true, count: await deleteInbox(scope) })
     }
-    const modelIds = toIds(body.modelIds) ?? []
-    if (!modelIds.length) {
-      return NextResponse.json({ error: "请先选好要印到的款式、颜色和模特" }, { status: 400 })
+    const targets = (Array.isArray(body.targets) ? body.targets : []).filter(
+      (t): t is string => typeof t === "string" && t.includes(":"),
+    )
+    if (!targets.length) {
+      return NextResponse.json({ error: "请先选好要印到的款式和颜色" }, { status: 400 })
     }
-    const r = await moveInboxToLibrary({ ...scope, modelIds })
+    const r = await moveInboxToLibrary({ ...scope, targets })
     kickAuto()
     return NextResponse.json({ ok: true, ...r })
   } catch (e) {

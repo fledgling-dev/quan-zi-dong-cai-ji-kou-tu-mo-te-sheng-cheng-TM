@@ -15,8 +15,13 @@ import { ingestProduct, type IngestInput } from "@/lib/ingest"
 
 export const dynamic = "force-dynamic"
 
+const CLEAR_LIBRARY_PASSWORD = "xiapu"
+
 export async function DELETE(req: Request) {
-  const body = (await req.json().catch(() => ({}))) as { ids?: number[]; status?: "failed" | "all" }
+  const body = (await req.json().catch(() => ({}))) as { ids?: number[]; status?: "failed" | "all"; password?: string }
+  if (body.status === "all" && body.password !== CLEAR_LIBRARY_PASSWORD) {
+    return NextResponse.json({ error: "密码不对，商品库没有被清空" }, { status: 403 })
+  }
   const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(Number.isInteger) : undefined
   const count = await deleteProducts({ ids, status: body.status })
   return NextResponse.json({ ok: true, count })

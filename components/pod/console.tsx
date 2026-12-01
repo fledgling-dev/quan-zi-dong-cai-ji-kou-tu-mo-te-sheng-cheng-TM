@@ -13,6 +13,7 @@ import { MattingTool } from "./matting-tool"
 import { ModelsPanel } from "./models-panel"
 import { ProductCard } from "./product-card"
 import { SetupPanel } from "./setup-panel"
+import { SloganBgm } from "./slogan-bgm"
 import { TemuExport } from "./temu-export"
 import { TitleBankPanel } from "./title-bank-panel"
 
@@ -57,6 +58,23 @@ export function Console() {
     mutate()
   }
 
+  const [clearOpen, setClearOpen] = useState(false)
+  const [clearPassword, setClearPassword] = useState("")
+  const [clearError, setClearError] = useState<string | null>(null)
+
+  async function clearLibrary(e: React.FormEvent) {
+    e.preventDefault()
+    try {
+      await call("/api/products", "DELETE", { status: "all", password: clearPassword })
+      setClearOpen(false)
+      setClearPassword("")
+      setSelected(new Set())
+      mutate()
+    } catch (err) {
+      setClearError(err instanceof Error ? err.message : "清空失败")
+    }
+  }
+
   const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}`
 
   async function selectEverything() {
@@ -83,7 +101,11 @@ export function Console() {
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 md:px-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">POD 印花主机控制台</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-balance">
+            POD 印花
+            <SloganBgm />
+            主机控制台
+          </h1>
           <p className="text-sm text-muted-foreground">
             共 {counts.total} 个商品 · 收集箱 {inboxCount} · 待抠图 {counts.pending} · 在线分机 {onlineSubs} · 空白模特{" "}
             {blankModels.length}
@@ -256,15 +278,51 @@ export function Console() {
                   size="sm"
                   variant="ghost"
                   className="text-destructive"
-                  onClick={() => removeProducts({ status: "all" }, `确定清空整个商品库（${counts.total} 条）？`)}
+                  onClick={() => {
+                    setClearOpen((v) => !v)
+                    setClearPassword("")
+                    setClearError(null)
+                  }}
                 >
-                  清空商品库
+                  清空商品库（需密码）
                 </Button>
               </div>
+              {clearOpen && (
+                <form
+                  onSubmit={clearLibrary}
+                  className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
+                >
+                  <label htmlFor="clear-password" className="text-destructive">
+                    将删除全部 {counts.total} 条商品及其图片，不可恢复。请输入密码确认：
+                  </label>
+                  <input
+                    id="clear-password"
+                    type="password"
+                    autoFocus
+                    autoComplete="off"
+                    value={clearPassword}
+                    onChange={(e) => setClearPassword(e.target.value)}
+                    className="h-8 w-40 rounded-md border border-input bg-background px-2"
+                  />
+                  <Button size="sm" variant="destructive" type="submit" disabled={!clearPassword}>
+                    确认清空
+                  </Button>
+                  <Button size="sm" variant="ghost" type="button" onClick={() => setClearOpen(false)}>
+                    取消
+                  </Button>
+                  {clearError && (
+                    <span role="alert" className="text-destructive">
+                      {clearError}
+                    </span>
+                  )}
+                </form>
+              )}
               <BatchTryOn
                 selectedIds={[...selected]}
                 models={blankModels}
                 scopeQuery={scopeQuery}
+                total={total}
+                searching={!unfiltered}
                 onDone={() => mutate()}
               />
               <TemuExport selectedIds={[...selected]} total={counts.total} />

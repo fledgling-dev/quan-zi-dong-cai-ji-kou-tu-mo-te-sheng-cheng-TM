@@ -6,16 +6,7 @@ import type { BlankModel, Product } from "@/lib/db"
 import { GARMENTS, garmentOf, modelColor } from "@/lib/garments"
 import { call, fileUrl, LANGS } from "./api"
 import { ImageLightbox, type LightboxImage } from "./image-lightbox"
-import { ModelPicker } from "./model-picker"
-
-function parseIds(raw: string | null): number[] {
-  try {
-    const v = JSON.parse(raw ?? "[]")
-    return Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []
-  } catch {
-    return []
-  }
-}
+import { readTargets, StyleColorPicker } from "./style-color-picker"
 
 function parseVariants(raw: string | null): { key: string; rel: string }[] {
   try {
@@ -94,7 +85,7 @@ export function ProductCard({
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState<number | null>(null)
   const [multiOpen, setMultiOpen] = useState(false)
-  const [multiIds, setMultiIds] = useState<number[]>(() => parseIds(p.target_models))
+  const [multiIds, setMultiIds] = useState<string[]>(() => readTargets(p.target_models, models))
   const variants = parseVariants(p.model_images)
 
   const gallery: (LightboxImage & { rel: string; name: string })[] = [
@@ -196,6 +187,28 @@ export function ProductCard({
         <ImageLightbox images={gallery} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
       )}
 
+      {variants.length > 0 && (
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs text-muted-foreground">同款多色试穿图（{variants.length} 张）</span>
+          <ul className="flex gap-2 overflow-x-auto pb-1">
+            {variants.map((v) => (
+              <li key={v.key} className="flex w-20 shrink-0 flex-col items-center gap-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={fileUrl(v.rel) ?? ""}
+                  alt={v.key}
+                  loading="lazy"
+                  className="aspect-[3/4] w-full rounded border border-border object-cover"
+                />
+                <span className="w-full truncate text-center text-[10px] text-muted-foreground" title={v.key}>
+                  {v.key.split(":")[1] ?? v.key}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="flex flex-col gap-1">
         <span className="text-xs text-muted-foreground">原标题</span>
         <p className="text-sm leading-relaxed text-pretty">
@@ -276,33 +289,15 @@ export function ProductCard({
         </div>
         {multiOpen && (
           <>
-            <ModelPicker models={models} value={multiIds} onChange={setMultiIds} />
+            <StyleColorPicker models={models} value={multiIds} onChange={setMultiIds} />
             <Button
               size="sm"
               disabled={!!busy || !p.print_image || multiIds.length === 0}
-              onClick={() => run("models", { modelIds: multiIds })}
+              onClick={() => run("models", { targets: multiIds })}
             >
               {busy === "models" ? "合成中…" : `按所选 ${multiIds.length} 个款式颜色各生成一张试穿图`}
             </Button>
           </>
-        )}
-        {variants.length > 0 && (
-          <ul className="flex gap-2 overflow-x-auto pb-1">
-            {variants.map((v) => (
-              <li key={v.key} className="flex w-16 shrink-0 flex-col items-center gap-1">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={fileUrl(v.rel) ?? ""}
-                  alt={v.key}
-                  loading="lazy"
-                  className="aspect-[3/4] w-full rounded border border-border object-cover"
-                />
-                <span className="w-full truncate text-center text-[10px] text-muted-foreground" title={v.key}>
-                  {v.key.split(":")[1] ?? v.key}
-                </span>
-              </li>
-            ))}
-          </ul>
         )}
       </div>
 

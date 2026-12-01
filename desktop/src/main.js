@@ -506,7 +506,7 @@ function openHostConsole() {
   hostWin = new BrowserWindow({
     width: 1280,
     height: 860,
-    title: 'POD 印花主机控制台',
+    title: 'POD 印花 · 莫愁千里路，自有到来风 · 主机控制台',
     webPreferences: { partition: 'persist:host', contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
   hostWin.webContents.setWindowOpenHandler(({ url }) => {

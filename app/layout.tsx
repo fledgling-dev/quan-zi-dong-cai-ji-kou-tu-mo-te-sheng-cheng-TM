@@ -10,7 +10,7 @@ const notoSansSC = Noto_Sans_SC({
 })
 
 export const metadata: Metadata = {
-  title: 'POD 印花主机控制台',
+  title: 'POD 印花 · 莫愁千里路，自有到来风 · 主机控制台',
   description: '采集、抠图、模特合成与标题生成的 POD 印花一体化主机控制台',
   icons: {
     icon: [

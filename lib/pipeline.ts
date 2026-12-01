@@ -1,7 +1,7 @@
 import { db, getProduct, getSettings, updateProduct, type BlankModel, type Side, type Tone } from "./db"
 import { composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import { readFileRel, saveFile } from "./files"
-import { DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
+import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
 import { aiPrint, type PrintAiMode } from "./print-ai"
 import { generateTitle } from "./titles"
 
@@ -78,39 +78,56 @@ export async function runModel(id: number, opts: { modelId?: number | null } = {
   updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
 }
 
-export function parseTargets(raw: string | null | undefined): number[] {
+// 目标可以是「款式:颜色」（如 tee:紫色，没有该色模特时自动生成），也兼容老数据里的模特 id。
+export type Target = string | number
+
+export function parseTargets(raw: string | null | undefined): Target[] {
   try {
     const arr = raw ? (JSON.parse(raw) as unknown) : []
-    return Array.isArray(arr) ? arr.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []
+    if (!Array.isArray(arr)) return []
+    return arr.flatMap((v): Target[] => {
+      if (typeof v === "string" && v.includes(":")) return [v]
+      const n = Number(v)
+      return Number.isInteger(n) && n > 0 ? [n] : []
+    })
   } catch {
     return []
   }
 }
 
 // 同一个印花一次穿到多个款式+颜色的模特上；第一个成功的做产品主图，其余存进 model_images 供导出表格按颜色取图。
-export async function runModels(id: number, modelIds: number[]) {
+export async function runModels(id: number, targets: Target[]) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   const seen = new Set<string>()
   const errors: string[] = []
   let main = false
   let done = 0
-  for (const modelId of modelIds) {
-    const chosen = chosenModel(modelId)
-    if (!chosen) continue
-    const color = modelColor(chosen)
-    const key = `${chosen.garment}:${color}`
+  for (const target of targets) {
+    let garment: string
+    let color: string
+    let chosen: BlankModel | undefined
+    if (typeof target === "number") {
+      chosen = chosenModel(target)
+      if (!chosen) continue
+      garment = chosen.garment
+      color = modelColor(chosen)
+    } else {
+      ;[garment, color] = target.split(":")
+      if (!garment || !COLOR_NAMES.includes(color)) continue
+    }
+    const key = `${garment}:${color}`
     if (seen.has(key)) continue
     seen.add(key)
     try {
-      const { rel, blankId } = await composeColor(id, chosen.garment, color, { chosen })
+      const { rel, blankId } = await composeColor(id, garment, color, chosen ? { chosen } : {})
       if (!main) {
         updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
         main = true
       }
       done++
     } catch (e) {
-      errors.push(`${garmentOf(chosen.garment).name}·${color}：${message(e)}`)
+      errors.push(`${garmentOf(garment).name}·${color}：${message(e)}`)
     }
   }
   if (!done) throw new Error(errors.join("；").slice(0, 300) || "选的模特已被删除，请重新选择")

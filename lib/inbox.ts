@@ -57,10 +57,10 @@ export async function deleteInbox(scope: Scope): Promise<number> {
 }
 
 // 把收集箱里选中的主图放进商品库，并记下要印到哪些款式+颜色的模特；之后商品库会自动抠图、识别、搭配这些模特。
-export async function moveInboxToLibrary(scope: Scope & { modelIds: number[] }): Promise<{ moved: number; skipped: number }> {
+export async function moveInboxToLibrary(scope: Scope & { targets: string[] }): Promise<{ moved: number; skipped: number }> {
   const rows = selectRows(scope)
   if (!rows.length) return { moved: 0, skipped: 0 }
-  const targets = scope.modelIds.length ? JSON.stringify(scope.modelIds) : null
+  const targets = scope.targets.length ? JSON.stringify(scope.targets) : null
   const exists = db().prepare("SELECT 1 FROM products WHERE source_url = ?")
   const insert = db().prepare(
     `INSERT INTO products (site, lang, source_url, original_title, original_image, target_models, created_by, created_at, updated_at)

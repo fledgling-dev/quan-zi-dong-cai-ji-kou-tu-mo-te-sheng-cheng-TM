@@ -5,7 +5,7 @@ import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import type { BlankModel } from "@/lib/db"
 import { call, fetcher, fileUrl, type InboxRow } from "./api"
-import { ModelPicker } from "./model-picker"
+import { StyleColorPicker } from "./style-color-picker"
 
 type InboxData = { items: InboxRow[]; total: number; count: number }
 
@@ -15,7 +15,7 @@ export function InboxPanel({ models, onMoved }: { models: BlankModel[]; onMoved:
   const [page, setPage] = useState(1)
   const [q, setQ] = useState("")
   const [selected, setSelected] = useState<Set<number>>(new Set())
-  const [modelIds, setModelIds] = useState<number[]>([])
+  const [targets, setTargets] = useState<string[]>([])
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
 
@@ -40,7 +40,7 @@ export function InboxPanel({ models, onMoved }: { models: BlankModel[]; onMoved:
     const ids = all ? undefined : [...selected]
     const count = all ? (data?.count ?? 0) : selected.size
     if (count === 0) return
-    if (action === "move" && modelIds.length === 0) {
+    if (action === "move" && targets.length === 0) {
       setMessage("先在上面勾好要印到的款式和颜色")
       return
     }
@@ -51,7 +51,7 @@ export function InboxPanel({ models, onMoved }: { models: BlankModel[]; onMoved:
       const res = await fetch("/api/inbox", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action, ids, all, modelIds }),
+        body: JSON.stringify({ action, ids, all, targets }),
       })
       const body = (await res.json().catch(() => ({}))) as { error?: string; moved?: number; skipped?: number; count?: number }
       if (!res.ok) throw new Error(body.error || "操作失败")
@@ -77,8 +77,8 @@ export function InboxPanel({ models, onMoved }: { models: BlankModel[]; onMoved:
       </p>
 
       <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
-        <h2 className="text-sm font-semibold">要印到的款式和颜色（已选 {modelIds.length} 个）</h2>
-        <ModelPicker models={models} value={modelIds} onChange={setModelIds} />
+        <h2 className="text-sm font-semibold">要印到的款式和颜色（已选 {targets.length} 个）</h2>
+        <StyleColorPicker models={models} value={targets} onChange={setTargets} />
       </div>
 
       <div className="flex flex-wrap items-center gap-2 text-sm">
