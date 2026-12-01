@@ -7,12 +7,17 @@ export const maxDuration = 300
 
 // Generates one blank (print-free) male model wearing a black or white tee into the shared model library.
 export async function POST(req: Request) {
-  const body = (await req.json()) as { garment?: string; color?: string; side?: "front" | "back" }
+  const body = (await req.json()) as { garment?: string; color?: string; side?: "front" | "back"; gender?: "male" | "female" }
   if (!body.color || !COLOR_NAMES.includes(body.color)) {
     return NextResponse.json({ error: "颜色不在可选范围内" }, { status: 400 })
   }
   try {
-    const model = await generateBlankModel(garmentOf(body.garment).id, body.color, body.side === "back" ? "back" : "front")
+    const model = await generateBlankModel(
+      garmentOf(body.garment).id,
+      body.color,
+      body.side === "back" ? "back" : "front",
+      body.gender === "female" ? "female" : "male",
+    )
     return NextResponse.json({ ok: true, model })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败" }, { status: 500 })

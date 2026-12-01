@@ -144,24 +144,41 @@ const LOOKS = [
   "Mixed European, buzz cut, trimmed stubble, broad shoulders",
 ]
 
-function modelPrompt(garmentId: string, colorName: string, side: Side, index: number): string {
+export type Gender = "male" | "female"
+
+const FEMALE_LOOKS = [
+  "Caucasian, long wavy blonde hair, natural makeup",
+  "Northern European, shoulder-length light brown hair, fresh clean look",
+  "Southern European, long dark hair, soft makeup",
+  "American, sleek ponytail, minimal makeup",
+  "Scandinavian, straight light blonde hair with side part",
+  "Mixed European, wavy auburn hair, natural look",
+]
+
+const UPPER_BODY =
+  "framed as an upper-body shot from the top of the head down to the hips (just below the hem of the garment); legs, trousers and shoes must NOT be visible, and the garment fills most of the frame"
+
+function modelPrompt(garmentId: string, colorName: string, side: Side, index: number, gender: Gender): string {
   const g = garmentOf(garmentId)
   const color = colorOf(colorName)
-  const male = g.person.includes("male model") && !g.person.includes("female")
+  const male = gender === "male"
   const pronoun = male ? "He" : "She"
-  const look = male ? ` (${LOOKS[index % LOOKS.length]})` : ""
+  const person = male
+    ? "very handsome, tall, athletic Western male model in his late 20s"
+    : "stylish, elegant Western female model in her mid 20s"
+  const look = ` (${(male ? LOOKS : FEMALE_LOOKS)[index % LOOKS.length]})`
   const blankArea = side === "back" ? "a completely blank flat upper back" : "a completely blank flat chest area"
   const pose =
     side === "back"
-      ? `Back view: ${pronoun.toLowerCase()} stands with the back to the camera, the full back of the garment facing the viewer, head facing forward so only the back of the head and hair are visible, arms relaxed at the sides, framed from head to mid-thigh with the back centered.`
+      ? `Back view: ${pronoun.toLowerCase()} stands with the back to the camera, the full back of the garment facing the viewer, head facing forward so only the back of the head and hair are visible, arms relaxed at the sides, ${UPPER_BODY}, with the back centered.`
       : g.zipped
-        ? `Front view, facing the camera, standing straight and symmetrical, confident calm expression, framed from head to mid-thigh with the torso centered. Both arms hang naturally down at the sides (or hands rest in the hip pockets): hands, hair, scarves, bag straps and jewelry must NOT touch, hold or cover the zipper, the collar or the chest.`
-        : "Front view, facing the camera, arms relaxed at the sides, confident calm expression, framed from head to mid-thigh with the torso centered."
+        ? `Front view, facing the camera, standing straight and symmetrical, confident calm expression, ${UPPER_BODY}, with the torso centered. Both arms hang naturally down at the sides: hands, hair, scarves, bag straps and jewelry must NOT touch, hold or cover the zipper, the collar or the chest.`
+        : `Front view, facing the camera, arms relaxed at the sides, confident calm expression, ${UPPER_BODY}, with the torso centered.`
   const zipRule = g.zipped
     ? "The garment is ZIPPED UP COMPLETELY: the zipper is fully closed from the hem to the top of the collar, with no gap, no open front and no inner layer showing down the center, so the whole chest forms one smooth, flat, evenly quilted area ready for a chest print."
     : ""
   return [
-    `Professional fashion e-commerce photo of a ${g.person}${look}.`,
+    `Professional fashion e-commerce photo of a ${person}${look}.`,
     `${pronoun} wears ${g.wear.replaceAll("{color}", color.en)}, with absolutely NO print, NO logo, NO text and NO graphic on the garment - ${blankArea}.`,
     zipRule,
     "The garment must look exactly like the real commercial product described: accurate cut, length, collar, hem, seams, stitching and fabric texture, with no invented decorations.",
@@ -170,7 +187,12 @@ function modelPrompt(garmentId: string, colorName: string, side: Side, index: nu
   ].join(" ")
 }
 
-export async function generateBlankModel(garmentId: string, colorName: string, side: Side = "front"): Promise<BlankModel> {
+export async function generateBlankModel(
+  garmentId: string,
+  colorName: string,
+  side: Side = "front",
+  gender: Gender = "male",
+): Promise<BlankModel> {
   const g = garmentOf(garmentId)
   const color = colorOf(colorName)
   const tone: Tone = color.dark ? "black" : "white"
@@ -180,7 +202,7 @@ export async function generateBlankModel(garmentId: string, colorName: string, s
   try {
     ;({ image } = await generateImage({
       model: imageModel(),
-      prompt: modelPrompt(g.id, color.name, side, count),
+      prompt: modelPrompt(g.id, color.name, side, count, gender),
       aspectRatio: "3:4",
     }))
   } catch (e) {

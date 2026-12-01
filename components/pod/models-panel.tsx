@@ -165,6 +165,7 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
   const [colorFilter, setColorFilter] = useState("all")
   const [genGarment, setGenGarment] = useState("tee")
   const [genColor, setGenColor] = useState("黑色")
+  const [genGender, setGenGender] = useState<"male" | "female">("male")
   const [sideFilter, setSideFilter] = useState<"all" | "front" | "back">("all")
   const [uploadColor, setUploadColor] = useState("auto")
   const [uploadSide, setUploadSide] = useState<"front" | "back">("front")
@@ -192,11 +193,11 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
 
   const generate = (side: "front" | "back") =>
     run(`gen-${side}`, async () => {
-      await call("/api/models", "POST", { garment: genGarment, color: genColor, side })
+      await call("/api/models", "POST", { garment: genGarment, color: genColor, side, gender: genGender })
       setGarmentFilter(genGarment)
       setColorFilter(genColor)
       setSideFilter("all")
-      return `已生成：${garmentOf(genGarment).name} · ${genColor} · ${side === "back" ? "背面" : "正面"}。商品库「模特」下拉里能直接选到它`
+      return `已生成：${genGender === "female" ? "女" : "男"}模特 · ${garmentOf(genGarment).name} · ${genColor} · ${side === "back" ? "背面" : "正面"}（只生成上半身）`
     })
 
   const upload = (files: FileList) =>
@@ -247,6 +248,10 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
               生成：{c.name}
             </option>
           ))}
+        </select>
+        <select aria-label="AI 生成的模特性别" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={genGender} onChange={(e) => setGenGender(e.target.value as typeof genGender)}>
+          <option value="male">男模特</option>
+          <option value="female">女模特</option>
         </select>
         {(
           [

@@ -8,7 +8,6 @@ export type Garment = {
   area: string
   // 生成空白模特时对衣服的描述
   wear: string
-  person: string
   // 拉链类外套：生成模特时必须拉到领口、双手不遮挡胸前
   zipped?: boolean
   // 默认印花水平中心（占画面宽度比例），拉链外套要避开中间门襟，默认 0.5
@@ -19,7 +18,6 @@ export type Garment = {
   back: { py: number; pw: number; maxH: number }
 }
 
-const MAN = "very handsome, tall, athletic Western male model in his late 20s"
 
 export const GARMENTS: Garment[] = [
   {
@@ -28,7 +26,6 @@ export const GARMENTS: Garment[] = [
     name: "男士短袖T恤",
     area: "",
     wear: "a plain {color} short-sleeve crew-neck cotton T-shirt, regular fit",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.42, pw: 0.32, maxH: 0.3 },
     back: { py: 0.25, pw: 0.42, maxH: 0.42 },
@@ -39,7 +36,6 @@ export const GARMENTS: Garment[] = [
     name: "男士长袖T恤（双面）",
     area: "26*20",
     wear: "a plain {color} long-sleeve crew-neck cotton T-shirt, regular fit, sleeves down to the wrists",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.42, pw: 0.3, maxH: 0.3 },
     back: { py: 0.25, pw: 0.4, maxH: 0.4 },
@@ -50,7 +46,6 @@ export const GARMENTS: Garment[] = [
     name: "男士牛奶丝长袖T恤",
     area: "26*20",
     wear: "a plain {color} long-sleeve crew-neck T-shirt made of smooth soft milk-silk fabric with a subtle sheen, close regular fit",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.42, pw: 0.3, maxH: 0.3 },
     back: { py: 0.25, pw: 0.4, maxH: 0.4 },
@@ -61,7 +56,6 @@ export const GARMENTS: Garment[] = [
     name: "男士背心",
     area: "26*20",
     wear: "a plain {color} sleeveless crew-neck tank top (vest), athletic fit, bare shoulders and arms",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.4, pw: 0.34, maxH: 0.32 },
     back: { py: 0.25, pw: 0.4, maxH: 0.4 },
@@ -72,7 +66,6 @@ export const GARMENTS: Garment[] = [
     name: "男士渐变长袖T恤",
     area: "35*55",
     wear: "a long-sleeve crew-neck athletic T-shirt in {color} that fades smoothly from solid {color} at the shoulders and sleeves into a much lighter tint of the same colour at the hem, with small reflective strips on the shoulders",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.36, pw: 0.4, maxH: 0.46 },
     back: { py: 0.22, pw: 0.44, maxH: 0.5 },
@@ -83,7 +76,6 @@ export const GARMENTS: Garment[] = [
     name: "男士短袖T恤（双面）",
     area: "26*20",
     wear: "a plain {color} short-sleeve crew-neck athletic T-shirt, regular fit",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.42, pw: 0.3, maxH: 0.3 },
     back: { py: 0.25, pw: 0.4, maxH: 0.4 },
@@ -94,7 +86,6 @@ export const GARMENTS: Garment[] = [
     name: "红标复古水洗落肩短袖T恤",
     area: "正面53*59 背面53*70.5",
     wear: "an oversized vintage acid-washed heavy cotton short-sleeve T-shirt in faded {color}, boxy fit with dropped shoulders, thick ribbed crew neck, slightly distressed washed texture",
-    person: MAN,
     sides: ["front", "back"],
     front: { py: 0.34, pw: 0.5, maxH: 0.44 },
     back: { py: 0.2, pw: 0.5, maxH: 0.5 },
@@ -104,12 +95,11 @@ export const GARMENTS: Garment[] = [
     code: "",
     name: "连帽棉服",
     area: "",
-    wear: "a {color} short hip-length hooded puffer jacket with wide horizontal channel-quilted padded panels, stand-up collar, detachable hood resting up behind the neck, full-length zipper completely closed up to the chin and covered by a snap-button storm flap, slanted welt hand pockets at the hips, elasticated cuffs, worn over a thin white ribbed-knit inner top whose cuffs show at the wrists, with light-wash blue jeans",
-    person: "stylish Western female model in her mid 20s",
+    wear: "a {color} short hip-length hooded puffer jacket with wide horizontal channel-quilted padded panels, stand-up collar, detachable hood resting up behind the neck, full-length zipper completely closed up to the chin and covered by a snap-button storm flap, slanted welt hand pockets at the hips, elasticated cuffs, worn over a thin white ribbed-knit inner top whose cuffs show at the wrists",
     zipped: true,
     px: 0.6,
     sides: ["front"],
-    front: { py: 0.27, pw: 0.18, maxH: 0.15 },
+    front: { py: 0.4, pw: 0.26, maxH: 0.2 },
     back: { py: 0.25, pw: 0.3, maxH: 0.3 },
   },
   {
@@ -117,12 +107,11 @@ export const GARMENTS: Garment[] = [
     code: "",
     name: "五色棉服",
     area: "",
-    wear: "a {color} lightweight sleeveless puffer vest (padded gilet) with horizontal channel quilting, stand-up collar, full-length front zipper completely closed up to the chin, piping trim along the armholes, hip length, worn over a long-sleeve dark brown ribbed-knit turtleneck sweater, with light-wash blue jeans",
-    person: "stylish Western female model in her mid 20s",
+    wear: "a {color} lightweight sleeveless puffer vest (padded gilet) with horizontal channel quilting, stand-up collar, full-length front zipper completely closed up to the chin, piping trim along the armholes, hip length, worn over a long-sleeve dark brown ribbed-knit turtleneck sweater",
     zipped: true,
     px: 0.6,
     sides: ["front"],
-    front: { py: 0.31, pw: 0.15, maxH: 0.1 },
+    front: { py: 0.42, pw: 0.22, maxH: 0.14 },
     back: { py: 0.25, pw: 0.3, maxH: 0.3 },
   },
 ]

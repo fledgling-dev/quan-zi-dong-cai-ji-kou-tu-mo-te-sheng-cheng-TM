@@ -23,7 +23,7 @@ export function readTargets(raw: string | null | undefined, models: BlankModel[]
   }
 }
 
-// 款式只列模特库里已有的；颜色给全（13 色），模特库里还没有的颜色会在合成时自动生成对应模特。
+// 款式和颜色都只列模特库里已生成的，缺的颜色要先去「模特库」生成。
 export function StyleColorPicker({
   models,
   value,
@@ -54,7 +54,8 @@ export function StyleColorPicker({
   return (
     <div className="flex flex-col gap-3">
       {garments.map((g) => {
-        const keys = COLORS.map((c) => targetKey(g.id, c.name))
+        const colors = COLORS.filter((c) => have.has(targetKey(g.id, c.name)))
+        const keys = colors.map((c) => targetKey(g.id, c.name))
         const all = keys.every((k) => chosen.has(k))
         const count = keys.filter((k) => chosen.has(k)).length
         return (
@@ -71,13 +72,12 @@ export function StyleColorPicker({
               </button>
             </legend>
             <div className="flex flex-wrap gap-1.5">
-              {COLORS.map((c) => {
+              {colors.map((c) => {
                 const key = targetKey(g.id, c.name)
-                const exists = have.has(key)
                 return (
                   <label
                     key={key}
-                    title={exists ? `${g.name} · ${c.name}` : `${g.name} · ${c.name}：模特库里还没有，合成时会自动生成`}
+                    title={`${g.name} · ${c.name}`}
                     className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs has-[:checked]:border-primary has-[:checked]:bg-primary/10"
                   >
                     <input
@@ -92,7 +92,6 @@ export function StyleColorPicker({
                       style={{ backgroundColor: c.hex }}
                     />
                     {c.name}
-                    {!exists && <span className="text-[10px] text-muted-foreground">新</span>}
                   </label>
                 )
               })}
@@ -100,7 +99,7 @@ export function StyleColorPicker({
           </fieldset>
         )
       })}
-      <p className="text-[11px] text-muted-foreground">带「新」的颜色在模特库里还没有，第一次用时会自动生成该色空白模特，之后复用。</p>
+      <p className="text-[11px] text-muted-foreground">这里只列出模特库里已生成的款式和颜色；要加新颜色，先到「模特库」生成。</p>
     </div>
   )
 }
