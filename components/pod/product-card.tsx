@@ -92,6 +92,13 @@ export function ProductCard({
     { rel: p.original_image, label: "原主图", name: "原主图", checker: false },
     { rel: p.print_image, label: "抠出的印花", name: "印花图", checker: true },
     { rel: p.model_image, label: "模特试穿主图", name: "模特图", checker: false },
+    ...variants
+      .filter((v) => v.rel !== p.model_image)
+      .map((v) => {
+        const [garment, color] = v.key.split(":")
+        const label = `同款试穿 · ${color ?? v.key}`
+        return { rel: v.rel as string | null, label, name: `试穿-${garment}-${color ?? ""}`, checker: false }
+      }),
   ].flatMap((g) => (g.rel ? [{ ...g, rel: g.rel, src: fileUrl(g.rel) ?? "" }] : []))
 
   function openZoom(rel: string | null) {
@@ -193,13 +200,15 @@ export function ProductCard({
           <ul className="flex gap-2 overflow-x-auto pb-1">
             {variants.map((v) => (
               <li key={v.key} className="flex w-20 shrink-0 flex-col items-center gap-1">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={fileUrl(v.rel) ?? ""}
-                  alt={v.key}
-                  loading="lazy"
-                  className="aspect-[3/4] w-full rounded border border-border object-cover"
-                />
+                <button
+                  type="button"
+                  onClick={() => openZoom(v.rel)}
+                  aria-label={`放大查看 ${v.key.split(":")[1] ?? v.key} 试穿图`}
+                  className="w-full cursor-zoom-in overflow-hidden rounded border border-border hover:border-primary"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={fileUrl(v.rel) ?? ""} alt={v.key} loading="lazy" className="aspect-[3/4] w-full object-cover" />
+                </button>
                 <span className="w-full truncate text-center text-[10px] text-muted-foreground" title={v.key}>
                   {v.key.split(":")[1] ?? v.key}
                 </span>

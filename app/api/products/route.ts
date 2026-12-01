@@ -35,7 +35,8 @@ export async function GET(req: Request) {
   const size = Number(u.searchParams.get("size") ?? 24)
   const q = u.searchParams.get("q") ?? ""
   const status = u.searchParams.get("status") ?? ""
-  const { rows, total } = queryProducts({ page, size, q, status })
+  const tryon = u.searchParams.get("tryon") ?? ""
+  const { rows, total } = queryProducts({ page, size, q, status, tryon })
   return NextResponse.json({
     products: rows,
     total,
@@ -48,7 +49,7 @@ export async function GET(req: Request) {
     settings: getSettings(),
     accessKey: getAccessKey(),
     ...(u.searchParams.get("ids") === "1"
-      ? { allIds: productIds({ q, status, hasPrint: u.searchParams.get("printed") === "1" }) }
+      ? { allIds: productIds({ q, status, tryon, hasPrint: u.searchParams.get("printed") === "1" }) }
       : {}),
   })
 }

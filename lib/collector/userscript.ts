@@ -1819,7 +1819,7 @@ const COLLECTOR_BODY = String.raw`
   }
 
   // ---------- multi-page job (survives page navigation, across platforms) ----------
-  var SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '6.47.0';
+  var SCRIPT_VERSION = (typeof GM_info !== 'undefined' && GM_info.script && GM_info.script.version) || '6.48.0';
   var JOB_VERSION = 4;
   function getJob() { return GM_getValue('job', null); }
   function setJob(j) { GM_setValue('job', j); }
@@ -2772,6 +2772,20 @@ const COLLECTOR_BODY = String.raw`
   host.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { showTab(b.getAttribute('data-tab')); }; });
   showTab(cfg.gemKey || !cfg.aiCheck || !cfg.useAi ? 'main' : 'api');
 
+  // 有的页面（桌面版内嵌的 Temu 等）会让嵌套 flex 的滚动区塌成 0 高，设置/站点/过滤全看不到；这里按窗口高度直接算出滚动区高度。
+  function fitScroll() {
+    var s = host.querySelector('[data-k="scroll"]'), b = host.querySelector('[data-k="body"]'), d = host.querySelector('[data-k="drag"]');
+    if (!s || !b || !host.isConnected) return;
+    var used = 0;
+    Array.prototype.forEach.call(b.children, function (c) { if (c !== s) used += c.offsetHeight + 8; });
+    var avail = window.innerHeight - 28 - (d ? d.offsetHeight : 0) - used - 24;
+    s.style.flex = 'none';
+    s.style.height = Math.max(180, avail) + 'px';
+  }
+  fitScroll();
+  window.addEventListener('resize', fitScroll);
+  setInterval(fitScroll, 1000);
+
   function syncCounts() {
     Object.keys(PLATFORMS).forEach(function (p) {
       var n = SITES.filter(function (s) { return s.p === p && cfg.sites[s.id].on; }).length;
@@ -3208,7 +3222,7 @@ export function buildUserscript(hostUrl: string, hostKey: string) {
     '// ==UserScript==',
     '// @name         Temu 爆款图案采集 → 灵图',
     '// @namespace    temu-lingtu-collector',
-    '// @version      6.47.0',
+    '// @version      6.48.0',
     '// @description  多平台（Temu / SHEIN / Etsy / Amazon / Shopee / Lazada / 速卖通）多国家筛选高销量黑色 T 恤，Gemini审核违规/IP/双面/满印，通过的自动点灵图插件「采集并同步」',
     ...matches.map((m) => '// @match        ' + m),
     '// @include      /^https?:\\/\\/([^/]+\\.)?shein\\.[a-z.]+\\/.*$/',

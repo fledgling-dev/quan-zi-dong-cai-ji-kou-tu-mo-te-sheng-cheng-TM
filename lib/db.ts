@@ -288,6 +288,8 @@ export type ProductQuery = {
   q?: string
   status?: string
   hasPrint?: boolean
+  // 按模特试穿图筛选："款式"、"款式:颜色"、":颜色"，或 "any"（有试穿图）
+  tryon?: string
 }
 
 function productClause(o: ProductQuery): { clause: string; args: (string | number)[] } {
@@ -310,6 +312,19 @@ function productClause(o: ProductQuery): { clause: string; args: (string | numbe
     args.push(o.status)
   }
   if (o.hasPrint) where.push("print_image IS NOT NULL")
+  const tryon = (o.tryon ?? "").trim()
+  if (tryon === "any") where.push("model_image IS NOT NULL")
+  else if (tryon) {
+    const [garment, color] = tryon.split(":")
+    // 每次合成都会把「款式:颜色」写进 model_images；老数据只有主图的 model_id，再用模特库补一层匹配
+    const like = garment ? (color ? `%"${garment}:${color}"%` : `%"${garment}:%`) : `%:${color}"%`
+    const byModel: string[] = []
+    if (garment) byModel.push("garment = ?")
+    if (color) byModel.push("color = ?")
+    const modelArgs = [garment, color].filter(Boolean) as string[]
+    where.push(`(model_images LIKE ? OR model_id IN (SELECT id FROM blank_models WHERE ${byModel.join(" AND ")}))`)
+    args.push(like, ...modelArgs)
+  }
   return { clause: where.length ? `WHERE ${where.join(" AND ")}` : "", args }
 }
 
