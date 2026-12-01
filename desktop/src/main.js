@@ -148,8 +148,8 @@ function recalledKey() {
   }
 }
 
-// Set to true to bring back the key prompt and periodic online re-verification.
-const LICENSE_REQUIRED = false
+// The key prompt at launch and the periodic online re-verification. Set to false to let the app start without a key.
+const LICENSE_REQUIRED = true
 
 let activeKey = ''
 let lastVerifiedAt = 0
