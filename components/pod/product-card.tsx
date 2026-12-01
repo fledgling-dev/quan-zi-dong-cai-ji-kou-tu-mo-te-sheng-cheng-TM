@@ -3,8 +3,12 @@
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
+import { GARMENTS, garmentOf, modelColor } from "@/lib/garments"
 import { call, fileUrl, LANGS } from "./api"
 import { ImageLightbox, type LightboxImage } from "./image-lightbox"
+
+const modelLabel = (m: BlankModel) =>
+  `${garmentOf(m.garment).name} · ${modelColor(m)} · ${m.side === "back" ? "背面" : "正面"}${m.name ? ` · ${m.name}` : ""} #${m.id}`
 
 const CUT_LABEL: Record<Product["cut_status"], string> = {
   pending: "等待分机抠图",
@@ -74,7 +78,7 @@ export function ProductCard({
   const gallery: (LightboxImage & { rel: string; name: string })[] = [
     { rel: p.original_image, label: "原主图", name: "原主图", checker: false },
     { rel: p.print_image, label: "抠出的印花", name: "印花图", checker: true },
-    { rel: p.model_image, label: "欧美男模穿搭", name: "模特图", checker: false },
+    { rel: p.model_image, label: "模特试穿主图", name: "模特图", checker: false },
   ].flatMap((g) => (g.rel ? [{ ...g, rel: g.rel, src: fileUrl(g.rel) ?? "" }] : []))
 
   function openZoom(rel: string | null) {
@@ -125,7 +129,7 @@ export function ProductCard({
     onChange()
   }
 
-  const toneModels = models.filter((m) => m.tone === p.print_tone)
+  const enabledModels = models.filter((m) => m.enabled || m.id === p.model_id)
   const message = error || p.pipeline_error || p.cut_error
 
   return (
@@ -164,7 +168,7 @@ export function ProductCard({
       <div className="flex gap-3">
         <Thumb src={fileUrl(p.original_image)} label="原主图" onOpen={() => openZoom(p.original_image)} />
         <Thumb src={fileUrl(p.print_image)} label="抠出的印花" checker onOpen={() => openZoom(p.print_image)} />
-        <Thumb src={fileUrl(p.model_image)} label="欧美男模穿搭" onOpen={() => openZoom(p.model_image)} />
+        <Thumb src={fileUrl(p.model_image)} label="模特试穿主图" onOpen={() => openZoom(p.model_image)} />
       </div>
       {zoom !== null && gallery[zoom] && (
         <ImageLightbox images={gallery} index={zoom} onIndex={setZoom} onClose={() => setZoom(null)} />
@@ -264,15 +268,29 @@ export function ProductCard({
         <select
           aria-label="指定模特"
           value={p.model_id ?? ""}
-          onChange={(e) => patch({ model_id: e.target.value ? Number(e.target.value) : null })}
-          className="h-8 rounded-md border border-input bg-background px-2 text-sm"
+          disabled={!!busy}
+          onChange={async (e) => {
+            const id = e.target.value ? Number(e.target.value) : null
+            await patch({ model_id: id })
+            // 选了具体模特就立刻用它的款式和颜色把印花穿上去，作为产品主图
+            if (id) run("model", { modelId: id })
+          }}
+          className="h-8 max-w-64 rounded-md border border-input bg-background px-2 text-sm"
         >
-          <option value="">模特：自动轮换</option>
-          {toneModels.map((m) => (
-            <option key={m.id} value={m.id}>
-              模特 #{m.id}
-            </option>
-          ))}
+          <option value="">模特：自动（按印花黑/白判断）</option>
+          {GARMENTS.map((g) => {
+            const list = enabledModels.filter((m) => m.garment === g.id)
+            if (!list.length) return null
+            return (
+              <optgroup key={g.id} label={g.name}>
+                {list.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {modelLabel(m)}
+                  </option>
+                ))}
+              </optgroup>
+            )
+          })}
         </select>
       </div>
 

@@ -15,6 +15,8 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
   const [name, setName] = useState(m.name)
   const [note, setNote] = useState(m.note)
   const [tryOn, setTryOn] = useState<string | null>(null)
+  const [settling, setSettling] = useState(false)
+  const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     if (!previewProduct) {
@@ -59,6 +61,10 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
         )}
         <span className="absolute left-2 top-2 rounded bg-background/85 px-1.5 py-0.5 text-[10px]">{m.source === "upload" ? "自己上传" : "AI 生成"}</span>
       </div>
+      <p className="flex items-center justify-between gap-2 text-sm font-medium">
+        <span className="min-w-0 truncate">{toneLabel}</span>
+        <span className="shrink-0 text-xs font-normal text-muted-foreground">#{m.id}</span>
+      </p>
       <input aria-label="模特名称" className={inputCls} placeholder={`#${m.id} 名称（可选）`} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name !== m.name && patch({ name })} />
       <input aria-label="备注" className={inputCls} placeholder="备注，例如：胸肌款 / 站姿正" value={note} onChange={(e) => setNote(e.target.value)} onBlur={() => note !== m.note && patch({ note })} />
       <div className="flex items-center justify-between gap-2 text-xs">
@@ -109,6 +115,26 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
           <input type="range" min={min} max={max} step={0.005} value={value} onChange={(e) => set(Number(e.target.value))} onPointerUp={savePos} onKeyUp={savePos} className="w-full" />
         </label>
       ))}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!previewProduct || settling}
+        title={previewProduct ? "用当前试穿预览的印花生成身穿此款的图，并设为该商品的模特主图" : "先在右上角选一个「试穿预览」商品"}
+        onClick={async () => {
+          if (!previewProduct) return
+          setSettling(true)
+          try {
+            await call(`/api/products/${previewProduct}/run`, "POST", { step: "model", modelId: m.id })
+            setSaved(true)
+            setTimeout(() => setSaved(false), 2500)
+            onChange()
+          } finally {
+            setSettling(false)
+          }
+        }}
+      >
+        {settling ? "生成中…" : saved ? "已设为商品 #" + previewProduct + " 主图" : "用此款生成商品主图"}
+      </Button>
       <div className="flex items-center justify-between">
         <label className="flex items-center gap-1.5 text-xs">
           <input type="checkbox" checked={!!m.enabled} onChange={(e) => patch({ enabled: e.target.checked })} />
@@ -165,7 +191,13 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
   }
 
   const generate = (side: "front" | "back") =>
-    run(`gen-${side}`, () => call("/api/models", "POST", { garment: genGarment, color: genColor, side }))
+    run(`gen-${side}`, async () => {
+      await call("/api/models", "POST", { garment: genGarment, color: genColor, side })
+      setGarmentFilter(genGarment)
+      setColorFilter(genColor)
+      setSideFilter("all")
+      return `已生成：${garmentOf(genGarment).name} · ${genColor} · ${side === "back" ? "背面" : "正面"}。商品库「模特」下拉里能直接选到它`
+    })
 
   const upload = (files: FileList) =>
     run("upload", async () => {

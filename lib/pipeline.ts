@@ -1,7 +1,7 @@
-import { db, getProduct, getSettings, updateProduct, type Side, type Tone } from "./db"
+import { db, getProduct, getSettings, updateProduct, type BlankModel, type Side, type Tone } from "./db"
 import { composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import { readFileRel, saveFile } from "./files"
-import { DEFAULT_GARMENT, garmentOf, toneColor } from "./garments"
+import { DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
 import { aiPrint, type PrintAiMode } from "./print-ai"
 import { generateTitle } from "./titles"
 
@@ -38,12 +38,21 @@ function readImages(raw: string | null): Record<string, string> {
   }
 }
 
-async function composeColor(id: number, garment: string, color: string, opts: { modelId?: number | null } = {}) {
+function chosenModel(modelId: number | null | undefined): BlankModel | undefined {
+  if (!modelId) return undefined
+  return db().prepare("SELECT * FROM blank_models WHERE id = ?").get(modelId) as BlankModel | undefined
+}
+
+async function composeColor(id: number, garment: string, color: string, opts: { modelId?: number | null; chosen?: BlankModel } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
-  const side: Side = (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front") ? (p.print_side ?? (await runSide(id))) : "front"
+  const side: Side = opts.chosen
+    ? opts.chosen.side
+    : (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front")
+      ? (p.print_side ?? (await runSide(id)))
+      : "front"
 
-  let blank = pickBlankModel(garment, color, side, opts.modelId)
+  let blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId)
   if (!blank) blank = await generateBlankModel(garment, color, side)
 
   const jpg = await composeOnModel(blank, await readFileRel(p.print_image))
@@ -57,6 +66,13 @@ async function composeColor(id: number, garment: string, color: string, opts: { 
 export async function runModel(id: number, opts: { modelId?: number | null } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
+  // 指定了模特就严格按它的款式、颜色、正反面合成；没指定才按印花深浅自动选黑/白短袖
+  const chosen = chosenModel(opts.modelId)
+  if (chosen) {
+    const { rel, blankId } = await composeColor(id, chosen.garment, modelColor(chosen), { chosen })
+    updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
+    return
+  }
   const tone = p.print_tone ?? (await runTone(id))
   const { rel, blankId } = await composeColor(id, DEFAULT_GARMENT, toneColor(tone), opts)
   updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
