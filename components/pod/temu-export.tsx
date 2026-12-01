@@ -41,7 +41,12 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
 
   async function prepareImages() {
     if (colors.length === 0) return 0
-    const ids = selectedIds.length > 0 ? selectedIds : await fetch("/api/products").then((r) => r.json()).then((d: { products?: { id: number }[] }) => (d.products ?? []).map((p) => p.id))
+    const ids =
+      selectedIds.length > 0
+        ? selectedIds
+        : await fetch("/api/products?size=1&ids=1")
+            .then((r) => r.json())
+            .then((d: { allIds?: number[] }) => d.allIds ?? [])
     const jobs = ids.flatMap((id) => garments.flatMap((g) => colors.map((c) => ({ id, garment: g, color: c }))))
     let failed = 0
     for (let i = 0; i < jobs.length; i++) {

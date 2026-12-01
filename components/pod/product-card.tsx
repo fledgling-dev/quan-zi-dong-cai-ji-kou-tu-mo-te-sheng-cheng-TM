@@ -6,6 +6,25 @@ import type { BlankModel, Product } from "@/lib/db"
 import { GARMENTS, garmentOf, modelColor } from "@/lib/garments"
 import { call, fileUrl, LANGS } from "./api"
 import { ImageLightbox, type LightboxImage } from "./image-lightbox"
+import { ModelPicker } from "./model-picker"
+
+function parseIds(raw: string | null): number[] {
+  try {
+    const v = JSON.parse(raw ?? "[]")
+    return Array.isArray(v) ? v.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []
+  } catch {
+    return []
+  }
+}
+
+function parseVariants(raw: string | null): { key: string; rel: string }[] {
+  try {
+    const v = JSON.parse(raw ?? "{}") as Record<string, string>
+    return Object.entries(v).map(([key, rel]) => ({ key, rel }))
+  } catch {
+    return []
+  }
+}
 
 const modelLabel = (m: BlankModel) =>
   `${garmentOf(m.garment).name} · ${modelColor(m)} · ${m.side === "back" ? "背面" : "正面"}${m.name ? ` · ${m.name}` : ""} #${m.id}`
@@ -74,6 +93,9 @@ export function ProductCard({
   const [lastKeywords, setLastKeywords] = useState(p.keywords ?? "")
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState<number | null>(null)
+  const [multiOpen, setMultiOpen] = useState(false)
+  const [multiIds, setMultiIds] = useState<number[]>(() => parseIds(p.target_models))
+  const variants = parseVariants(p.model_images)
 
   const gallery: (LightboxImage & { rel: string; name: string })[] = [
     { rel: p.original_image, label: "原主图", name: "原主图", checker: false },
@@ -236,6 +258,52 @@ export function ProductCard({
           placeholder="生成标题时同步产出"
           className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-xs outline-none focus-visible:ring-2 focus-visible:ring-ring"
         />
+      </div>
+
+      <div className="flex flex-col gap-2 rounded-lg border border-dashed border-border p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium">
+            同款多色试穿（已选 {multiIds.length} 个款式颜色，已生成 {variants.length} 张）
+          </span>
+          <button
+            type="button"
+            aria-expanded={multiOpen}
+            onClick={() => setMultiOpen((v) => !v)}
+            className="text-xs text-muted-foreground underline-offset-2 hover:underline"
+          >
+            {multiOpen ? "收起" : "选择款式颜色"}
+          </button>
+        </div>
+        {multiOpen && (
+          <>
+            <ModelPicker models={models} value={multiIds} onChange={setMultiIds} />
+            <Button
+              size="sm"
+              disabled={!!busy || !p.print_image || multiIds.length === 0}
+              onClick={() => run("models", { modelIds: multiIds })}
+            >
+              {busy === "models" ? "合成中…" : `按所选 ${multiIds.length} 个款式颜色各生成一张试穿图`}
+            </Button>
+          </>
+        )}
+        {variants.length > 0 && (
+          <ul className="flex gap-2 overflow-x-auto pb-1">
+            {variants.map((v) => (
+              <li key={v.key} className="flex w-16 shrink-0 flex-col items-center gap-1">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={fileUrl(v.rel) ?? ""}
+                  alt={v.key}
+                  loading="lazy"
+                  className="aspect-[3/4] w-full rounded border border-border object-cover"
+                />
+                <span className="w-full truncate text-center text-[10px] text-muted-foreground" title={v.key}>
+                  {v.key.split(":")[1] ?? v.key}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       {message && (

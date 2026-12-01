@@ -2582,7 +2582,7 @@ const COLLECTOR_BODY = String.raw`
   try { if (window.trustedTypes && trustedTypes.createPolicy) ttPolicy = trustedTypes.createPolicy('lingtuCollector', { createHTML: function (x) { return x; } }); } catch (e) {}
   function safeHTML(x) { return ttPolicy ? ttPolicy.createHTML(x) : x; }
   var host = document.createElement('div');
-  host.setAttribute('style', 'position:fixed;top:0;right:0;height:100vh;z-index:2147483647;width:350px;box-sizing:border-box;display:flex;flex-direction:column;background:' + C.bg + ';color:' + C.text + ';font:13px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;border-radius:10px 0 0 10px;box-shadow:-10px 0 30px rgba(0,0,0,.35);padding:14px');
+  host.setAttribute('style', 'position:fixed;top:0;right:0;height:100vh;max-height:100vh;overflow:hidden;z-index:2147483647;width:350px;box-sizing:border-box;display:flex;flex-direction:column;background:' + C.bg + ';color:' + C.text + ';font:13px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;border-radius:10px 0 0 10px;box-shadow:-10px 0 30px rgba(0,0,0,.35);padding:14px');
   host.innerHTML = safeHTML(
     '<div data-k="drag" style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin:-14px -14px 8px;padding:10px 14px 6px;user-select:none;flex-shrink:0">' +
       '<strong style="font-size:14px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">爆款图案采集 → 灵图 · ' + PNAMES[PKEY] + ' <span style="color:' + C.dim + ';font-weight:400;font-size:12px">v' + SCRIPT_VERSION + '</span></strong>' +
@@ -2592,7 +2592,7 @@ const COLLECTOR_BODY = String.raw`
       '</span></div>' +
     '<div data-k="body" style="flex:1;min-height:0;display:flex;flex-direction:column">' +
       '<div style="display:flex;margin-bottom:10px;border-bottom:1px solid ' + C.line + '">' + tabBtn('main', '采集') + tabBtn('country', '站点') + tabBtn('filter', '过滤') + tabBtn('auto', '自动') + tabBtn('api', 'AI/去重') + '</div>' +
-      '<div data-k="scroll" style="flex:1;min-height:0;overflow:auto;padding-right:2px">' +
+      '<div data-k="scroll" style="flex:1 1 0;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding-right:6px;scrollbar-width:thin">' +
         '<div data-pane="main">' +
           row(field('最低销量/评价数', input('minSales', 'type="number" min="1"')), field('每次搜索采集', input('target', 'type="number" min="1"'))) +
           row(field('卖', '<select data-k="gender" style="' + inputCss + '"><option value="men">男装</option><option value="women">女装</option></select>'), field('进店数量', input('storeCount', 'type="number" min="0"'))) +

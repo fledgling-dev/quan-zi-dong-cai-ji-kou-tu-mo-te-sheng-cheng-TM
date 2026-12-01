@@ -1,6 +1,5 @@
-import fs from "node:fs/promises"
 import { db, type Product } from "./db"
-import { safePath } from "./files"
+import { removeFileRel } from "./files"
 
 // Removes products and their stored images (blank models are shared and stay).
 export async function deleteProducts(scope: { ids?: number[]; status?: "failed" | "all" }): Promise<number> {
@@ -25,9 +24,7 @@ export async function deleteProducts(scope: { ids?: number[]; status?: "failed" 
   for (const r of rows) del.run(r.id)
   await Promise.all(
     rows.flatMap((r) =>
-      [r.original_image, r.print_image, r.model_image]
-        .filter((f): f is string => !!f)
-        .map((f) => fs.unlink(safePath(f)).catch(() => {})),
+      [r.original_image, r.print_image, r.model_image].filter((f): f is string => !!f).map((f) => removeFileRel(f)),
     ),
   )
   return rows.length

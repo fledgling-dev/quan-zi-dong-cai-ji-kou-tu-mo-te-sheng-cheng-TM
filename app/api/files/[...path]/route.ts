@@ -1,5 +1,5 @@
 import fs from "node:fs/promises"
-import { safePath } from "@/lib/files"
+import { resolveExisting } from "@/lib/files"
 
 const types: Record<string, string> = {
   png: "image/png",
@@ -12,7 +12,7 @@ const types: Record<string, string> = {
 export async function GET(_req: Request, ctx: { params: Promise<{ path: string[] }> }) {
   const { path: parts } = await ctx.params
   try {
-    const abs = safePath(parts.join("/"))
+    const abs = await resolveExisting(parts.join("/"))
     const buf = await fs.readFile(abs)
     const ext = abs.split(".").pop()?.toLowerCase() ?? ""
     return new Response(new Uint8Array(buf), {

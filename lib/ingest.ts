@@ -1,5 +1,5 @@
 import { kickAuto } from "./auto"
-import { db, getAccessKey, now, updateProduct } from "./db"
+import { db, getAccessKey, getSettings, now, updateProduct } from "./db"
 import { langFromSite } from "./config"
 import { extFromType, saveFile } from "./files"
 
@@ -22,6 +22,8 @@ export type IngestInput = {
   imageUrl?: string
   imageBase64?: string
   device?: string
+  // 不填则按设置里的「采集入库去向」；网页里手动添加商品会明确传 library
+  target?: "inbox" | "library"
 }
 
 async function fetchImage(url: string, referer?: string): Promise<{ buf: Buffer; type: string }> {
@@ -37,7 +39,7 @@ async function fetchImage(url: string, referer?: string): Promise<{ buf: Buffer;
   return { buf: Buffer.from(await res.arrayBuffer()), type: res.headers.get("content-type") || "" }
 }
 
-export async function ingestProduct(input: IngestInput): Promise<{ id: number; created: boolean }> {
+export async function ingestProduct(input: IngestInput): Promise<{ id: number; created: boolean; inbox?: boolean }> {
   const site = (input.site || "other").trim()
   const lang = input.lang || langFromSite(site)
   const sourceUrl = input.sourceUrl?.trim() || null
@@ -53,6 +55,23 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
     image = await fetchImage(input.imageUrl, sourceUrl ?? undefined)
   }
   if (!image) throw new Error("缺少主图（imageUrl 或 imageBase64）")
+
+  if ((input.target ?? getSettings().ingestTarget) === "inbox") {
+    const dup = sourceUrl
+      ? ((db().prepare("SELECT id FROM inbox WHERE source_url = ?").get(sourceUrl) ??
+          db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl)) as { id: number } | undefined)
+      : undefined
+    if (dup) return { id: dup.id, created: false, inbox: true }
+    const info = db()
+      .prepare(
+        `INSERT INTO inbox (site, lang, source_url, original_title, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(site, lang, sourceUrl, title, input.device ?? null, now())
+    const inboxId = Number(info.lastInsertRowid)
+    const rel = await saveFile("orig", inboxId, image.buf, extFromType(image.type, input.imageUrl))
+    db().prepare("UPDATE inbox SET original_image = ? WHERE id = ?").run(rel, inboxId)
+    return { id: inboxId, created: true, inbox: true }
+  }
 
   const existing = sourceUrl
     ? (db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl) as { id: number } | undefined)

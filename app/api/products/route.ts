@@ -1,7 +1,16 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { deleteProducts } from "@/lib/library"
-import { getAccessKey, getSettings, listBlankModels, listDevices, listProducts } from "@/lib/db"
+import { inboxCount } from "@/lib/inbox"
+import {
+  getAccessKey,
+  getSettings,
+  listBlankModels,
+  listDevices,
+  productCounts,
+  productIds,
+  queryProducts,
+} from "@/lib/db"
 import { ingestProduct, type IngestInput } from "@/lib/ingest"
 
 export const dynamic = "force-dynamic"
@@ -13,14 +22,27 @@ export async function DELETE(req: Request) {
   return NextResponse.json({ ok: true, count })
 }
 
-export async function GET() {
+// 商品库可能有上百万条：列表分页，筛选/搜索在数据库里做；ids=1 只返回当前筛选条件下的全部 id，用来「全选」。
+export async function GET(req: Request) {
   kickAuto()
+  const u = new URL(req.url)
+  const page = Number(u.searchParams.get("page") ?? 1)
+  const size = Number(u.searchParams.get("size") ?? 24)
+  const q = u.searchParams.get("q") ?? ""
+  const status = u.searchParams.get("status") ?? ""
+  const { rows, total } = queryProducts({ page, size, q, status })
   return NextResponse.json({
-    products: listProducts(),
+    products: rows,
+    total,
+    page,
+    size,
+    counts: productCounts(),
+    inboxCount: inboxCount(),
     devices: listDevices(),
     blankModels: listBlankModels(),
     settings: getSettings(),
     accessKey: getAccessKey(),
+    ...(u.searchParams.get("ids") === "1" ? { allIds: productIds() } : {}),
   })
 }
 
@@ -28,7 +50,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as IngestInput
-    const result = await ingestProduct({ ...body, device: body.device || "主机" })
+    const result = await ingestProduct({ ...body, device: body.device || "主机", target: body.target ?? "library" })
     return NextResponse.json({ ok: true, ...result })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "添加失败" }, { status: 400 })

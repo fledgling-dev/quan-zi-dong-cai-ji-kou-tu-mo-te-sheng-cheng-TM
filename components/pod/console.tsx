@@ -7,6 +7,7 @@ import { call, fetcher, LANGS, type Overview } from "./api"
 import { AddProduct } from "./add-product"
 import { CollectorControl, CollectorData } from "./collector-control"
 import { CollectorSettings } from "./collector-settings"
+import { InboxPanel } from "./inbox-panel"
 import { MattingTool } from "./matting-tool"
 import { ModelsPanel } from "./models-panel"
 import { ProductCard } from "./product-card"
@@ -14,9 +15,10 @@ import { SetupPanel } from "./setup-panel"
 import { TemuExport } from "./temu-export"
 import { TitleBankPanel } from "./title-bank-panel"
 
-type Tab = "products" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
+type Tab = "inbox" | "products" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
 
 const TABS: { id: Tab; label: string }[] = [
+  { id: "inbox", label: "收集箱" },
   { id: "products", label: "商品库" },
   { id: "matting", label: "抠图工具" },
   { id: "titles", label: "标题库" },
@@ -27,10 +29,25 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "setup", label: "分机与安装" },
 ]
 
+const PAGE_SIZE = 24
+
+const STATUS_FILTERS = [
+  ["", "全部"],
+  ["pending", "待抠图"],
+  ["cutting", "抠图中"],
+  ["done", "已抠图"],
+  ["nomodel", "已抠图未试穿"],
+  ["failed", "失败"],
+] as const
+
 export function Console() {
   const [tab, setTab] = useState<Tab>("products")
   const [selected, setSelected] = useState<Set<number>>(new Set())
-  const { data, mutate } = useSWR<Overview>("/api/products", fetcher, { refreshInterval: 3000 })
+  const [page, setPage] = useState(1)
+  const [q, setQ] = useState("")
+  const [status, setStatus] = useState("")
+  const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}`
+  const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
 
   async function removeProducts(scope: { ids?: number[]; status?: "failed" | "all" }, question: string) {
     if (!confirm(question)) return
@@ -39,13 +56,20 @@ export function Console() {
     mutate()
   }
 
+  async function selectEverything() {
+    const all = await fetcher("/api/products?size=1&ids=1")
+    setSelected(new Set<number>(all.allIds ?? []))
+  }
+
   if (!data) {
     return <p className="py-24 text-center text-sm text-muted-foreground">加载中…</p>
   }
 
-  const { products, devices, blankModels, settings, accessKey } = data
-  const pending = products.filter((p) => p.cut_status === "pending" || p.cut_status === "cutting").length
+  const { products, devices, blankModels, settings, accessKey, counts, inboxCount, total } = data
+  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const onlineSubs = devices.filter((d) => d.role === "sub" && Date.now() - new Date(d.last_seen).getTime() < 30000).length
+  const pageAllSelected = products.length > 0 && products.every((p) => selected.has(p.id))
+  const unfiltered = !q && !status
 
   const saveSettings = async (patch: Partial<typeof settings>) => {
     await call("/api/settings", "PUT", patch)
@@ -58,10 +82,11 @@ export function Console() {
         <div className="flex flex-col gap-1">
           <h1 className="text-2xl font-semibold tracking-tight text-balance">POD 印花主机控制台</h1>
           <p className="text-sm text-muted-foreground">
-            共 {products.length} 个商品 · 待抠图 {pending} · 在线分机 {onlineSubs} · 空白模特 {blankModels.length}
+            共 {counts.total} 个商品 · 收集箱 {inboxCount} · 待抠图 {counts.pending} · 在线分机 {onlineSubs} · 空白模特{" "}
+            {blankModels.length}
           </p>
         </div>
-        <nav aria-label="功能" className="flex rounded-lg bg-secondary p-1">
+        <nav aria-label="功能" className="flex flex-wrap rounded-lg bg-secondary p-1">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -73,10 +98,13 @@ export function Console() {
               }`}
             >
               {t.label}
+              {t.id === "inbox" && inboxCount > 0 ? ` (${inboxCount})` : ""}
             </button>
           ))}
         </nav>
       </header>
+
+      {tab === "inbox" && <InboxPanel models={blankModels} onMoved={() => mutate()} />}
 
       {tab === "products" && (
         <>
@@ -85,10 +113,18 @@ export function Console() {
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
+                checked={settings.ingestTarget === "inbox"}
+                onChange={(e) => saveSettings({ ingestTarget: e.target.checked ? "inbox" : "library" })}
+              />
+              采集到的主图先放收集箱（不自动抠图）
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="checkbox"
                 checked={settings.autoCut}
                 onChange={(e) => saveSettings({ autoCut: e.target.checked })}
               />
-              采集入库后自动抠图
+              入库后自动抠图
             </label>
             <label className="flex items-center gap-2">
               <input
@@ -131,9 +167,40 @@ export function Console() {
             </label>
           </div>
 
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <input
+              aria-label="搜索商品"
+              placeholder="搜索标题或编号"
+              value={q}
+              onChange={(e) => {
+                setQ(e.target.value)
+                setPage(1)
+              }}
+              className="h-8 w-56 rounded-md border border-input bg-background px-2"
+            />
+            <select
+              aria-label="按状态筛选"
+              value={status}
+              onChange={(e) => {
+                setStatus(e.target.value)
+                setPage(1)
+              }}
+              className="h-8 rounded-md border border-input bg-background px-2"
+            >
+              {STATUS_FILTERS.map(([v, l]) => (
+                <option key={v} value={v}>
+                  {l}
+                </option>
+              ))}
+            </select>
+            <span className="text-muted-foreground">符合条件 {total} 个</span>
+          </div>
+
           {products.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border py-20 text-center text-sm text-muted-foreground">
-              还没有商品。用采集脚本从 Temu / 亚马逊发送，或在上方手动添加。
+              {unfiltered
+                ? "商品库还没有商品。采集的主图在「收集箱」里挑好款式颜色后放进来，也可以在上方手动添加。"
+                : "没有符合条件的商品。"}
             </p>
           ) : (
             <>
@@ -141,11 +208,25 @@ export function Console() {
                 <label className="flex items-center gap-2">
                   <input
                     type="checkbox"
-                    checked={selected.size > 0 && selected.size === products.length}
-                    onChange={(e) => setSelected(e.target.checked ? new Set(products.map((p) => p.id)) : new Set())}
+                    checked={pageAllSelected}
+                    onChange={(e) =>
+                      setSelected((prev) => {
+                        const next = new Set(prev)
+                        for (const p of products) {
+                          if (e.target.checked) next.add(p.id)
+                          else next.delete(p.id)
+                        }
+                        return next
+                      })
+                    }
                   />
-                  全选（已选 {selected.size}）
+                  选择本页（已选 {selected.size}）
                 </label>
+                {unfiltered && counts.total > products.length && (
+                  <Button size="sm" variant="ghost" onClick={selectEverything}>
+                    选择全部 {counts.total} 个
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="outline"
@@ -158,7 +239,7 @@ export function Console() {
                 <Button
                   size="sm"
                   variant="ghost"
-                  disabled={!products.some((p) => p.cut_status === "failed")}
+                  disabled={counts.failed === 0}
                   onClick={() => removeProducts({ status: "failed" }, "确定清理所有抠图失败的商品？")}
                 >
                   清理失败项
@@ -167,12 +248,12 @@ export function Console() {
                   size="sm"
                   variant="ghost"
                   className="text-destructive"
-                  onClick={() => removeProducts({ status: "all" }, `确定清空整个商品库（${products.length} 条）？`)}
+                  onClick={() => removeProducts({ status: "all" }, `确定清空整个商品库（${counts.total} 条）？`)}
                 >
                   清空商品库
                 </Button>
               </div>
-              <TemuExport selectedIds={[...selected]} total={products.length} />
+              <TemuExport selectedIds={[...selected]} total={counts.total} />
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {products.map((p) => (
                   <ProductCard
@@ -192,6 +273,19 @@ export function Console() {
                   />
                 ))}
               </div>
+              {pages > 1 && (
+                <div className="flex items-center justify-center gap-3 text-sm">
+                  <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>
+                    上一页
+                  </Button>
+                  <span className="text-muted-foreground">
+                    {page} / {pages}
+                  </span>
+                  <Button size="sm" variant="outline" disabled={page >= pages} onClick={() => setPage(page + 1)}>
+                    下一页
+                  </Button>
+                </div>
+              )}
             </>
           )}
         </>

@@ -29,6 +29,12 @@ async function init() {
     last_seen TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (license_id, machine_id)
   )`)
+  await p.query(`CREATE TABLE IF NOT EXISTS public_images (
+    hash TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`)
   await p.query(`CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

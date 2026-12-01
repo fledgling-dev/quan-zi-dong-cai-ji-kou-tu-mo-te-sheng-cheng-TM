@@ -1,12 +1,31 @@
 import type { BlankModel, Device, Product, Settings } from "@/lib/db"
+import { garmentOf, modelColor } from "@/lib/garments"
 
 export type Overview = {
   products: Product[]
+  total: number
+  page: number
+  size: number
+  counts: { total: number; pending: number; failed: number }
+  inboxCount: number
   devices: Device[]
   blankModels: BlankModel[]
   settings: Settings
   accessKey: string
+  allIds?: number[]
 }
+
+export type InboxRow = {
+  id: number
+  site: string
+  source_url: string | null
+  original_title: string
+  original_image: string | null
+  created_at: string
+}
+
+export const modelLabel = (m: BlankModel) =>
+  `${garmentOf(m.garment).name} · ${modelColor(m)} · ${m.side === "back" ? "背面" : "正面"}${m.name ? ` · ${m.name}` : ""} #${m.id}`
 
 export const LANGS = [
   "英文",

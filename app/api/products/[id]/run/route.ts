@@ -1,17 +1,17 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { getProduct, updateProduct } from "@/lib/db"
-import { runModel, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
+import { runModel, runModels, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
 
 export const maxDuration = 300
 
-type Step = "tone" | "title" | "model" | "recut" | "all" | "print-repair" | "print-remix"
+type Step = "tone" | "title" | "model" | "models" | "recut" | "all" | "print-repair" | "print-remix"
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id)
   const p = getProduct(id)
   if (!p) return NextResponse.json({ error: "商品不存在" }, { status: 404 })
-  const body = (await req.json()) as { step: Step; lang?: string; modelId?: number | null }
+  const body = (await req.json()) as { step: Step; lang?: string; modelId?: number | null; modelIds?: number[] }
 
   try {
     if (body.step === "recut") {
@@ -23,6 +23,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       await runTitle(id, body.lang)
     } else if (body.step === "model") {
       await runModel(id, { modelId: body.modelId })
+    } else if (body.step === "models") {
+      const ids = (body.modelIds ?? []).map(Number).filter((n) => Number.isInteger(n) && n > 0)
+      if (!ids.length) throw new Error("请至少选一个模特")
+      updateProduct(id, { target_models: JSON.stringify(ids) })
+      await runModels(id, ids)
     } else if (body.step === "print-repair" || body.step === "print-remix") {
       await runPrintAi(id, body.step === "print-repair" ? "repair" : "remix", { lang: body.lang })
     } else if (body.step === "all") {

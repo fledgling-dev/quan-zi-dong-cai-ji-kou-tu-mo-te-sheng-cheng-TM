@@ -1,7 +1,8 @@
 import { DatabaseSync } from "node:sqlite"
 import fs from "node:fs"
 import crypto from "node:crypto"
-import { DATA_DIR, DB_PATH, FILES_DIR } from "./config"
+import { DATA_DIR, DB_PATH } from "./config"
+import { filesDir } from "./storage"
 
 export type Tone = "black" | "white"
 export type Side = "front" | "back"
@@ -24,6 +25,8 @@ export type Product = {
   model_image: string | null
   // JSON：{"款式id:颜色": 模特图相对路径}，每个颜色一张模特图，导出表格时一一对标
   model_images: string | null
+  // JSON：[空白模特id]，同一个印花要穿到哪些款式+颜色；自动流水线会一次全部合成
+  target_models: string | null
   model_id: number | null
   design_desc: string | null
   new_title: string | null
@@ -66,7 +69,11 @@ export type Device = {
 const globalForDb = globalThis as unknown as { __podDb?: DatabaseSync }
 
 function open(): DatabaseSync {
-  fs.mkdirSync(FILES_DIR, { recursive: true })
+  try {
+    fs.mkdirSync(filesDir(), { recursive: true })
+  } catch {
+    // 共享盘暂时没连上时不能让整个程序打不开，图片读写时再报错
+  }
   fs.mkdirSync(DATA_DIR, { recursive: true })
   const db = new DatabaseSync(DB_PATH)
   db.exec(`
@@ -186,6 +193,26 @@ function open(): DatabaseSync {
     }
   }
   db.exec("CREATE TABLE IF NOT EXISTS public_urls (hash TEXT PRIMARY KEY, url TEXT NOT NULL)")
+  try {
+    db.exec("ALTER TABLE products ADD COLUMN target_models TEXT")
+  } catch {
+    // column already exists
+  }
+  // 采集到的主图先进收集箱，手动选好要印的款式颜色后才进商品库，避免一采集就自动抠图和合成
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS inbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      site TEXT NOT NULL DEFAULT 'other',
+      lang TEXT NOT NULL DEFAULT '英文',
+      source_url TEXT UNIQUE,
+      original_title TEXT NOT NULL DEFAULT '',
+      original_image TEXT,
+      created_by TEXT,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_products_status ON products (cut_status, id);
+    CREATE INDEX IF NOT EXISTS idx_inbox_created ON inbox (id);
+  `)
   return db
 }
 
@@ -213,6 +240,8 @@ export type Settings = {
   autoModel: boolean
   langMode: "site" | "fixed"
   fixedLang: string
+  // 采集脚本采到的商品先放收集箱（默认），还是直接进商品库自动抠图
+  ingestTarget: "inbox" | "library"
 }
 
 export function getSettings(): Settings {
@@ -222,6 +251,7 @@ export function getSettings(): Settings {
     autoModel: getSetting("autoModel", "1") === "1",
     langMode: getSetting("langMode", "site") === "fixed" ? "fixed" : "site",
     fixedLang: getSetting("fixedLang", "英文"),
+    ingestTarget: getSetting("ingestTarget", "inbox") === "library" ? "library" : "inbox",
   }
 }
 
@@ -250,6 +280,58 @@ export function updateProduct(id: number, fields: Partial<Omit<Product, "id" | "
 
 export function listProducts(): Product[] {
   return db().prepare("SELECT * FROM products ORDER BY id DESC").all() as Product[]
+}
+
+export type ProductQuery = {
+  page?: number
+  size?: number
+  q?: string
+  status?: string
+  hasPrint?: boolean
+}
+
+// 商品库可能有上百万条，列表一律分页，筛选和搜索都在数据库里做。
+export function queryProducts(o: ProductQuery): { rows: Product[]; total: number } {
+  const where: string[] = []
+  const args: (string | number)[] = []
+  const q = (o.q ?? "").trim()
+  if (q) {
+    const idMatch = q.match(/^#?(\d+)$/)
+    if (idMatch) {
+      where.push("(id = ? OR original_title LIKE ? OR new_title LIKE ?)")
+      args.push(Number(idMatch[1]), `%${q}%`, `%${q}%`)
+    } else {
+      where.push("(original_title LIKE ? OR new_title LIKE ?)")
+      args.push(`%${q}%`, `%${q}%`)
+    }
+  }
+  if (o.status === "nomodel") where.push("cut_status = 'done' AND model_image IS NULL")
+  else if (o.status === "pending" || o.status === "cutting" || o.status === "done" || o.status === "failed") {
+    where.push("cut_status = ?")
+    args.push(o.status)
+  }
+  if (o.hasPrint) where.push("print_image IS NOT NULL")
+  const clause = where.length ? `WHERE ${where.join(" AND ")}` : ""
+  const size = Math.min(200, Math.max(1, Math.floor(o.size ?? 24)))
+  const page = Math.max(1, Math.floor(o.page ?? 1))
+  const total = (db().prepare(`SELECT COUNT(*) AS n FROM products ${clause}`).get(...args) as { n: number }).n
+  const rows = db()
+    .prepare(`SELECT * FROM products ${clause} ORDER BY id DESC LIMIT ? OFFSET ?`)
+    .all(...args, size, (page - 1) * size) as Product[]
+  return { rows, total }
+}
+
+export function productCounts(): { total: number; pending: number; failed: number } {
+  const r = db()
+    .prepare(
+      "SELECT COUNT(*) AS total, COALESCE(SUM(cut_status = 'pending'), 0) AS pending, COALESCE(SUM(cut_status = 'failed'), 0) AS failed FROM products",
+    )
+    .get() as { total: number; pending: number; failed: number }
+  return r
+}
+
+export function productIds(): number[] {
+  return (db().prepare("SELECT id FROM products ORDER BY id DESC").all() as { id: number }[]).map((r) => r.id)
 }
 
 export function listBlankModels(): BlankModel[] {

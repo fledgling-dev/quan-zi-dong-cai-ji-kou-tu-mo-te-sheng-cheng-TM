@@ -3,6 +3,7 @@
 import { useState } from "react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import type { Device } from "@/lib/db"
+import { StoragePanel } from "./storage-panel"
 
 function CopyBlock({ label, value }: { label: string; value: string }) {
   const [copied, setCopied] = useState(false)
@@ -40,6 +41,9 @@ export function SetupPanel({ devices, accessKey }: { devices: Device[]; accessKe
 
   return (
     <section className="grid gap-6 lg:grid-cols-2">
+      <div className="lg:col-span-2">
+        <StoragePanel />
+      </div>
       <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-5">
         <h2 className="text-base font-semibold">主机连接信息</h2>
         {isLocal && (

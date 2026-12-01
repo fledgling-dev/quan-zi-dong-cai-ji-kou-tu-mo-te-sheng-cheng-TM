@@ -78,6 +78,52 @@ export async function runModel(id: number, opts: { modelId?: number | null } = {
   updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
 }
 
+export function parseTargets(raw: string | null | undefined): number[] {
+  try {
+    const arr = raw ? (JSON.parse(raw) as unknown) : []
+    return Array.isArray(arr) ? arr.map(Number).filter((n) => Number.isInteger(n) && n > 0) : []
+  } catch {
+    return []
+  }
+}
+
+// 同一个印花一次穿到多个款式+颜色的模特上；第一个成功的做产品主图，其余存进 model_images 供导出表格按颜色取图。
+export async function runModels(id: number, modelIds: number[]) {
+  const p = getProduct(id)
+  if (!p?.print_image) throw new Error("还没有抠出的印花")
+  const seen = new Set<string>()
+  const errors: string[] = []
+  let main = false
+  let done = 0
+  for (const modelId of modelIds) {
+    const chosen = chosenModel(modelId)
+    if (!chosen) continue
+    const color = modelColor(chosen)
+    const key = `${chosen.garment}:${color}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    try {
+      const { rel, blankId } = await composeColor(id, chosen.garment, color, { chosen })
+      if (!main) {
+        updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
+        main = true
+      }
+      done++
+    } catch (e) {
+      errors.push(`${garmentOf(chosen.garment).name}·${color}：${message(e)}`)
+    }
+  }
+  if (!done) throw new Error(errors.join("；").slice(0, 300) || "选的模特已被删除，请重新选择")
+  if (errors.length) updateProduct(id, { pipeline_error: `部分失败：${errors.join("；")}`.slice(0, 300) })
+}
+
+// 自动流水线用：商品选过「要印的款式+颜色」就全部合成，没选过就按印花深浅出默认黑/白短袖主图。
+export async function runAutoModel(id: number) {
+  const targets = parseTargets(getProduct(id)?.target_models)
+  if (targets.length) await runModels(id, targets)
+  else await runModel(id)
+}
+
 // 导出表格用：取某个款式+颜色对应的模特图，没有就用该颜色的空白模特现合成（没有该颜色的模特会先让 AI 生成）。
 export async function colorModelImage(id: number, garment: string, color: string, generate: boolean): Promise<string | null> {
   const p = getProduct(id)
@@ -129,7 +175,7 @@ export async function runAfterCut(id: number) {
   try {
     if (!getProduct(id)?.print_tone) await runTone(id)
     if (s.autoTitle) await runTitle(id)
-    if (s.autoModel) await runModel(id)
+    if (s.autoModel) await runAutoModel(id)
   } catch (e) {
     updateProduct(id, { pipeline_error: message(e) })
   }

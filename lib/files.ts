@@ -1,26 +1,45 @@
 import fs from "node:fs/promises"
 import path from "node:path"
-import { FILES_DIR } from "./config"
+import { filesDir, legacyDirs } from "./storage"
 
 export type FileKind = "orig" | "print" | "model" | "blank"
 
+function within(base: string, rel: string): string {
+  const root = path.resolve(base)
+  const abs = path.resolve(root, rel)
+  if (!abs.startsWith(root + path.sep)) throw new Error("非法路径")
+  return abs
+}
+
 export async function saveFile(kind: FileKind, id: number, buffer: Buffer, ext: string): Promise<string> {
   const rel = `${kind}/${id}-${Date.now()}.${ext}`
-  const abs = path.join(FILES_DIR, rel)
+  const abs = within(filesDir(), rel)
   await fs.mkdir(path.dirname(abs), { recursive: true })
   await fs.writeFile(abs, buffer)
   return rel
 }
 
+// 新位置优先；找不到再去换盘前的旧目录找。
+export async function resolveExisting(rel: string): Promise<string> {
+  for (const base of [filesDir(), ...legacyDirs()]) {
+    const abs = within(base, rel)
+    if (await fs.access(abs).then(() => true, () => false)) return abs
+  }
+  return within(filesDir(), rel)
+}
+
 export async function readFileRel(rel: string): Promise<Buffer> {
-  const abs = safePath(rel)
-  return fs.readFile(abs)
+  return fs.readFile(await resolveExisting(rel))
+}
+
+export async function removeFileRel(rel: string): Promise<void> {
+  for (const base of [filesDir(), ...legacyDirs()]) {
+    await fs.unlink(within(base, rel)).catch(() => {})
+  }
 }
 
 export function safePath(rel: string): string {
-  const abs = path.resolve(FILES_DIR, rel)
-  if (!abs.startsWith(path.resolve(FILES_DIR) + path.sep)) throw new Error("非法路径")
-  return abs
+  return within(filesDir(), rel)
 }
 
 export const fileUrl = (rel: string | null) => (rel ? `/api/files/${rel}` : null)

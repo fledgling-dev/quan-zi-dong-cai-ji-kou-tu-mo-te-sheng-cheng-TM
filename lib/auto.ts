@@ -2,7 +2,7 @@ import { db, getProduct, getSettings, now, updateProduct, type Tone } from "./db
 import { engineHealth, engineMatte, getMattingConfig } from "./engine"
 import { readFileRel, saveFile } from "./files"
 import { detectTone } from "./compose"
-import { runModel, runTitle } from "./pipeline"
+import { runAutoModel, runTitle } from "./pipeline"
 
 const HOST = "主机"
 
@@ -66,7 +66,7 @@ async function processOne(job: { id: number; original_image: string }): Promise<
   }
   if (s.autoModel) {
     try {
-      await runModel(job.id)
+      await runAutoModel(job.id)
     } catch (e) {
       errors.push(`模特图：${message(e)}`)
     }
