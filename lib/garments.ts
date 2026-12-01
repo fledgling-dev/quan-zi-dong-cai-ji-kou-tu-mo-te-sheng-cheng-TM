@@ -9,6 +9,10 @@ export type Garment = {
   // 生成空白模特时对衣服的描述
   wear: string
   person: string
+  // 拉链类外套：生成模特时必须拉到领口、双手不遮挡胸前
+  zipped?: boolean
+  // 默认印花水平中心（占画面宽度比例），拉链外套要避开中间门襟，默认 0.5
+  px?: number
   sides: Side[]
   // 默认印花落点：顶部位置、宽度占画面比例、最大高度占画面比例
   front: { py: number; pw: number; maxH: number }
@@ -98,12 +102,27 @@ export const GARMENTS: Garment[] = [
   {
     id: "puffer",
     code: "",
-    name: "五色棉服连帽棉服",
+    name: "连帽棉服",
     area: "",
-    wear: "a {color} hooded quilted cotton-padded puffer jacket, zipped up with snap-button placket, hood up behind the neck, over a simple light inner top",
+    wear: "a {color} short hip-length hooded puffer jacket with wide horizontal channel-quilted padded panels, stand-up collar, detachable hood resting up behind the neck, full-length zipper completely closed up to the chin and covered by a snap-button storm flap, slanted welt hand pockets at the hips, elasticated cuffs, worn over a thin white ribbed-knit inner top whose cuffs show at the wrists, with light-wash blue jeans",
     person: "stylish Western female model in her mid 20s",
+    zipped: true,
+    px: 0.6,
     sides: ["front"],
-    front: { py: 0.3, pw: 0.18, maxH: 0.16 },
+    front: { py: 0.27, pw: 0.18, maxH: 0.15 },
+    back: { py: 0.25, pw: 0.3, maxH: 0.3 },
+  },
+  {
+    id: "vest",
+    code: "",
+    name: "五色棉服",
+    area: "",
+    wear: "a {color} lightweight sleeveless puffer vest (padded gilet) with horizontal channel quilting, stand-up collar, full-length front zipper completely closed up to the chin, piping trim along the armholes, hip length, worn over a long-sleeve dark brown ribbed-knit turtleneck sweater, with light-wash blue jeans",
+    person: "stylish Western female model in her mid 20s",
+    zipped: true,
+    px: 0.6,
+    sides: ["front"],
+    front: { py: 0.31, pw: 0.15, maxH: 0.1 },
     back: { py: 0.25, pw: 0.3, maxH: 0.3 },
   },
 ]

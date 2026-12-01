@@ -154,10 +154,17 @@ function modelPrompt(garmentId: string, colorName: string, side: Side, index: nu
   const pose =
     side === "back"
       ? `Back view: ${pronoun.toLowerCase()} stands with the back to the camera, the full back of the garment facing the viewer, head facing forward so only the back of the head and hair are visible, arms relaxed at the sides, framed from head to mid-thigh with the back centered.`
-      : "Front view, facing the camera, arms relaxed at the sides, confident calm expression, framed from head to mid-thigh with the torso centered."
+      : g.zipped
+        ? `Front view, facing the camera, standing straight and symmetrical, confident calm expression, framed from head to mid-thigh with the torso centered. Both arms hang naturally down at the sides (or hands rest in the hip pockets): hands, hair, scarves, bag straps and jewelry must NOT touch, hold or cover the zipper, the collar or the chest.`
+        : "Front view, facing the camera, arms relaxed at the sides, confident calm expression, framed from head to mid-thigh with the torso centered."
+  const zipRule = g.zipped
+    ? "The garment is ZIPPED UP COMPLETELY: the zipper is fully closed from the hem to the top of the collar, with no gap, no open front and no inner layer showing down the center, so the whole chest forms one smooth, flat, evenly quilted area ready for a chest print."
+    : ""
   return [
     `Professional fashion e-commerce photo of a ${g.person}${look}.`,
     `${pronoun} wears ${g.wear.replaceAll("{color}", color.en)}, with absolutely NO print, NO logo, NO text and NO graphic on the garment - ${blankArea}.`,
+    zipRule,
+    "The garment must look exactly like the real commercial product described: accurate cut, length, collar, hem, seams, stitching and fabric texture, with no invented decorations.",
     pose,
     "Premium high-end studio lighting, soft light-grey seamless backdrop, sharp focus, realistic skin and fabric texture, magazine quality, 3:4 portrait.",
   ].join(" ")
@@ -181,8 +188,8 @@ export async function generateBlankModel(garmentId: string, colorName: string, s
   }
   const buffer = await sharp(Buffer.from(image.uint8Array)).jpeg({ quality: 92 }).toBuffer()
   const info = db()
-    .prepare("INSERT INTO blank_models (tone, side, garment, color, image, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, ?, ?)")
-    .run(tone, side, g.id, color.name, spot.py, spot.pw, now())
+    .prepare("INSERT INTO blank_models (tone, side, garment, color, image, px, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)")
+    .run(tone, side, g.id, color.name, side === "front" ? (g.px ?? 0.5) : 0.5, spot.py, spot.pw, now())
   const id = Number(info.lastInsertRowid)
   const rel = await saveFile("blank", id, buffer, "jpg")
   db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(rel, id)

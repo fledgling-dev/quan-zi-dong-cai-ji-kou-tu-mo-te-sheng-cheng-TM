@@ -69,6 +69,7 @@ const WEIGHT_RATIO: Record<string, number> = {
   "tee-2s": 1.05,
   "tee-wash": 1.6,
   puffer: 3.5,
+  vest: 2.2,
 }
 
 function pad(n: number, width: number) {
@@ -82,7 +83,7 @@ export function mainId(p: Product, garmentId = "tee"): string {
     ? "000000"
     : `${pad(d.getUTCFullYear() % 100, 2)}${pad(d.getUTCMonth() + 1, 2)}${pad(d.getUTCDate(), 2)}`
   if (garmentId === "tee") return `50${stamp}${pad(p.id, 7)}`
-  const idx = Math.max(1, ["ls", "ls-milk", "tank", "ls-fade", "tee-2s", "tee-wash", "puffer"].indexOf(garmentId) + 1)
+  const idx = Math.max(1, ["ls", "ls-milk", "tank", "ls-fade", "tee-2s", "tee-wash", "puffer", "vest"].indexOf(garmentId) + 1)
   return `51${stamp}${pad(p.id, 5)}${pad(idx, 2)}`
 }
 
