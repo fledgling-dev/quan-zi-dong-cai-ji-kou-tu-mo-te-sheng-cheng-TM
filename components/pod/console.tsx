@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { GARMENTS } from "@/lib/garments"
@@ -51,8 +51,39 @@ export function Console() {
   const [status, setStatus] = useState("")
   const [tryGarment, setTryGarment] = useState("")
   const tryon = tryGarment
-  const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}`
+  const [similar, setSimilar] = useState<{ name: string; preview: string; hits: { id: number; score: number }[] } | null>(null)
+  const [minScore, setMinScore] = useState(0.75)
+  const [searchingImage, setSearchingImage] = useState(false)
+  const imageInput = useRef<HTMLInputElement>(null)
+  const only = similar ? similar.hits.filter((h) => h.score >= minScore).map((h) => h.id) : null
+  const onlyQuery = only ? `&only=${only.join(",")}` : ""
+  const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
+
+  async function searchByImage(file: File) {
+    setSearchingImage(true)
+    try {
+      const form = new FormData()
+      form.append("file", file)
+      const res = await fetch("/api/products/similar", { method: "POST", body: form })
+      const json = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(json?.error ?? "搜索失败")
+      setSimilar({ name: file.name, preview: URL.createObjectURL(file), hits: json.hits })
+      setSelected(new Set())
+      setPage(1)
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "搜索失败")
+    } finally {
+      setSearchingImage(false)
+    }
+  }
+
+  function clearSimilar() {
+    if (similar) URL.revokeObjectURL(similar.preview)
+    setSimilar(null)
+    setSelected(new Set())
+    setPage(1)
+  }
 
   async function removeProducts(scope: { ids?: number[]; status?: "failed" | "all" }, question: string) {
     if (!confirm(question)) return
@@ -78,7 +109,7 @@ export function Console() {
     }
   }
 
-  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}`
+  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
 
   const [exportingPrints, setExportingPrints] = useState(false)
 
@@ -88,7 +119,7 @@ export function Console() {
       const res = await fetch("/api/export/prints", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tryon }),
+        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tryon, only: only ?? undefined }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "导出失败")
       const url = URL.createObjectURL(await res.blob())
@@ -117,7 +148,7 @@ export function Console() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const onlineSubs = devices.filter((d) => d.role === "sub" && Date.now() - new Date(d.last_seen).getTime() < 30000).length
   const pageAllSelected = products.length > 0 && products.every((p) => selected.has(p.id))
-  const unfiltered = !q && !status && !tryon
+  const unfiltered = !q && !status && !tryon && !similar
   const tryGarments = GARMENTS.filter((g) => blankModels.some((m) => m.garment === g.id))
 
   const saveSettings = async (patch: Partial<typeof settings>) => {
@@ -276,8 +307,56 @@ export function Console() {
                 清除试穿筛选
               </Button>
             )}
+            <input
+              ref={imageInput}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              aria-label="上传图片搜同款印花"
+              onChange={(e) => {
+                const file = e.target.files?.[0]
+                e.target.value = ""
+                if (file) searchByImage(file)
+              }}
+            />
+            <Button size="sm" variant="outline" disabled={searchingImage} onClick={() => imageInput.current?.click()}>
+              {searchingImage ? "搜索中…" : "导入图片搜同款印花"}
+            </Button>
             <span className="text-muted-foreground">符合条件 {total} 个</span>
           </div>
+
+          {similar && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/40 p-3 text-sm">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={similar.preview || "/placeholder.svg"} alt="用来搜索的图片" className="size-14 rounded-md border border-border bg-background object-contain" />
+              <div className="flex flex-col gap-0.5">
+                <span className="font-medium">图片搜同款：{similar.name}</span>
+                <span className="text-muted-foreground">
+                  找到 {only?.length ?? 0} 个相似商品，相似度高的排在前面。选中后点「导出印花」即可打包给货盘。
+                </span>
+              </div>
+              <label className="ml-auto flex items-center gap-2">
+                <span className="text-muted-foreground">相似程度</span>
+                <select
+                  aria-label="相似程度"
+                  value={minScore}
+                  onChange={(e) => {
+                    setMinScore(Number(e.target.value))
+                    setSelected(new Set())
+                    setPage(1)
+                  }}
+                  className="h-8 rounded-md border border-input bg-background px-2"
+                >
+                  <option value={0.6}>宽松（多找一些）</option>
+                  <option value={0.75}>标准</option>
+                  <option value={0.88}>严格（只要几乎一样的）</option>
+                </select>
+              </label>
+              <Button size="sm" variant="ghost" onClick={clearSimilar}>
+                清除图片搜索
+              </Button>
+            </div>
+          )}
 
           {products.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border py-20 text-center text-sm text-muted-foreground">

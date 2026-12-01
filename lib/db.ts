@@ -290,11 +290,21 @@ export type ProductQuery = {
   hasPrint?: boolean
   // 按模特试穿图筛选："款式"、"款式:颜色"、":颜色"，或 "any"（有试穿图）
   tryon?: string
+  // 图片找同款的结果：只看这些商品，并按这里的顺序（相似度从高到低）排列
+  only?: number[]
+}
+
+function onlyIds(o: ProductQuery): number[] | null {
+  if (!o.only) return null
+  return o.only.filter((n) => Number.isInteger(n) && n > 0)
 }
 
 function productClause(o: ProductQuery): { clause: string; args: (string | number)[] } {
   const where: string[] = []
   const args: (string | number)[] = []
+  const only = onlyIds(o)
+  // 编号已经校验成正整数，直接拼进 SQL，不占用参数个数
+  if (only) where.push(only.length ? `id IN (${only.join(",")})` : "0")
   const q = (o.q ?? "").trim()
   if (q) {
     const idMatch = q.match(/^#?(\d+)$/)
@@ -334,8 +344,10 @@ export function queryProducts(o: ProductQuery): { rows: Product[]; total: number
   const size = Math.min(200, Math.max(1, Math.floor(o.size ?? 24)))
   const page = Math.max(1, Math.floor(o.page ?? 1))
   const total = (db().prepare(`SELECT COUNT(*) AS n FROM products ${clause}`).get(...args) as { n: number }).n
+  const only = onlyIds(o)
+  const order = only?.length ? `CASE id ${only.map((id, i) => `WHEN ${id} THEN ${i}`).join(" ")} END` : "id DESC"
   const rows = db()
-    .prepare(`SELECT * FROM products ${clause} ORDER BY id DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT * FROM products ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`)
     .all(...args, size, (page - 1) * size) as Product[]
   return { rows, total }
 }
