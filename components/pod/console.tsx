@@ -3,7 +3,7 @@
 import { useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
-import { COLORS, GARMENTS } from "@/lib/garments"
+import { GARMENTS } from "@/lib/garments"
 import { call, fetcher, LANGS, type Overview } from "./api"
 import { AddProduct } from "./add-product"
 import { BatchTryOn } from "./batch-tryon"
@@ -50,8 +50,7 @@ export function Console() {
   const [q, setQ] = useState("")
   const [status, setStatus] = useState("")
   const [tryGarment, setTryGarment] = useState("")
-  const [tryColor, setTryColor] = useState("")
-  const tryon = tryGarment === "any" ? "any" : tryGarment || tryColor ? `${tryGarment}:${tryColor}` : ""
+  const tryon = tryGarment
   const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}`
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
 
@@ -80,6 +79,30 @@ export function Console() {
   }
 
   const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}`
+
+  const [exportingPrints, setExportingPrints] = useState(false)
+
+  async function exportPrints() {
+    setExportingPrints(true)
+    try {
+      const res = await fetch("/api/export/prints", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tryon }),
+      })
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "导出失败")
+      const url = URL.createObjectURL(await res.blob())
+      const a = document.createElement("a")
+      a.href = url
+      a.download = /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "prints.zip"
+      a.click()
+      URL.revokeObjectURL(url)
+    } catch (err) {
+      alert(err instanceof Error ? err.message : "导出失败")
+    } finally {
+      setExportingPrints(false)
+    }
+  }
 
   async function selectEverything() {
     const all = await fetcher(`/api/products?size=1&ids=1${scopeQuery}`)
@@ -241,30 +264,12 @@ export function Console() {
                 </option>
               ))}
             </select>
-            <select
-              aria-label="按试穿颜色搜索"
-              value={tryColor}
-              disabled={tryGarment === "any"}
-              onChange={(e) => {
-                setTryColor(e.target.value)
-                setPage(1)
-              }}
-              className="h-8 rounded-md border border-input bg-background px-2 disabled:opacity-50"
-            >
-              <option value="">全部颜色</option>
-              {COLORS.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
             {tryon && (
               <Button
                 size="sm"
                 variant="ghost"
                 onClick={() => {
                   setTryGarment("")
-                  setTryColor("")
                   setPage(1)
                 }}
               >
@@ -310,6 +315,15 @@ export function Console() {
                     取消选择
                   </Button>
                 )}
+                <Button size="sm" variant="outline" disabled={exportingPrints} onClick={exportPrints}>
+                  {exportingPrints
+                    ? "打包中…"
+                    : selected.size
+                      ? `导出选中印花（${selected.size}）`
+                      : unfiltered
+                        ? "导出全部印花"
+                        : `导出搜索结果印花（${total}）`}
+                </Button>
                 <Button
                   size="sm"
                   variant="outline"
