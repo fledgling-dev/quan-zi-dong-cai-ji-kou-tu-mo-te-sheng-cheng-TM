@@ -16,6 +16,8 @@ export async function saveFile(kind: FileKind, id: number, buffer: Buffer, ext: 
   const abs = within(filesDir(), rel)
   await fs.mkdir(path.dirname(abs), { recursive: true })
   await fs.writeFile(abs, buffer)
+  // 配了图床就把每张新图同步上去，图床当主库；失败不影响本机保存，导出时会补传。
+  void import("./public-images").then((m) => m.mirrorFile(rel, buffer, ext)).catch(() => {})
   return rel
 }
 
@@ -29,7 +31,13 @@ export async function resolveExisting(rel: string): Promise<string> {
 }
 
 export async function readFileRel(rel: string): Promise<Buffer> {
-  return fs.readFile(await resolveExisting(rel))
+  try {
+    return await fs.readFile(await resolveExisting(rel))
+  } catch (e) {
+    const remote = await import("./public-images").then((m) => m.remoteBuffer(rel)).catch(() => null)
+    if (remote) return remote
+    throw e
+  }
 }
 
 export async function removeFileRel(rel: string): Promise<void> {

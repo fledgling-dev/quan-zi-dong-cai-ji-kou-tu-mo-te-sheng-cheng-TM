@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import sharp from "sharp"
 import { setSetting } from "@/lib/db"
-import { superbedToken, uploadToSuperbed } from "@/lib/public-images"
+import { superbedToken, superbedUsage, uploadToSuperbed } from "@/lib/public-images"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 90
@@ -18,7 +18,13 @@ function status() {
 }
 
 export async function GET() {
-  return NextResponse.json(status())
+  const info = status()
+  if (!info.hasToken) return NextResponse.json(info)
+  try {
+    return NextResponse.json({ ...info, usage: await superbedUsage() })
+  } catch (e) {
+    return NextResponse.json({ ...info, usageError: e instanceof Error ? e.message : "读取用量失败" })
+  }
 }
 
 // 保存或清空 Superbed 令牌（只存本机数据库，接口不会把令牌再返回给页面）。
@@ -26,7 +32,7 @@ export async function PUT(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { token?: string }
   if (typeof body.token !== "string") return NextResponse.json({ error: "参数不正确" }, { status: 400 })
   setSetting("superbedToken", body.token.trim())
-  return NextResponse.json(status())
+  return GET()
 }
 
 // 传一张小测试图，再用 HEAD/GET 确认公网能直接打开，用来验证令牌和链接是否可用。

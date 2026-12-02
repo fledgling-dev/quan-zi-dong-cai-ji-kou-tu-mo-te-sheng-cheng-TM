@@ -5,13 +5,55 @@ import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { fetcher } from "./api"
 
-type Info = { provider: "superbed" | "license" | "none"; hasToken: boolean; tokenTail: string; fromEnv: boolean }
+type Usage = { plan: string; planExpiresAt: string | null; used: number; limit: number | null; remaining: number | null }
+type Info = {
+  provider: "superbed" | "license" | "none"
+  hasToken: boolean
+  tokenTail: string
+  fromEnv: boolean
+  usage?: Usage
+  usageError?: string
+}
+
+function formatBytes(n: number) {
+  if (n >= 1024 ** 4) return `${(n / 1024 ** 4).toFixed(2)} TB`
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`
+  return `${Math.round(n / 1024)} KB`
+}
 type TestResult = { ok: boolean; url?: string; reachable?: boolean; contentType?: string; error?: string }
 
 const PROVIDER_TEXT: Record<Info["provider"], string> = {
   superbed: "聚合图床（Superbed）",
   license: "卡密服务器公网存储",
   none: "未配置：导出表格里的图片仍是本机地址，妙手读不到",
+}
+
+function UsageBar({ usage }: { usage: Usage }) {
+  const percent = usage.limit ? Math.min(100, (usage.used / usage.limit) * 100) : 0
+  const expires = usage.planExpiresAt ? new Date(usage.planExpiresAt).toLocaleDateString("zh-CN") : null
+  return (
+    <div className="flex flex-col gap-2 rounded-md bg-muted px-3 py-3 text-sm">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="font-medium">图床空间{usage.plan && `（${usage.plan} 套餐）`}</span>
+        {expires && <span className="text-xs text-muted-foreground">到期 {expires}</span>}
+      </div>
+      <div
+        role="progressbar"
+        aria-label="图床空间已用比例"
+        aria-valuenow={Math.round(percent)}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        className="h-2 overflow-hidden rounded-full bg-border"
+      >
+        <div className={percent > 90 ? "h-full bg-red-600" : "h-full bg-emerald-600"} style={{ width: `${Math.max(percent, usage.used > 0 ? 1 : 0)}%` }} />
+      </div>
+      <div className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+        <span>已用 {formatBytes(usage.used)}</span>
+        <span>{usage.remaining === null ? "空间不限" : `剩余 ${formatBytes(usage.remaining)} / 共 ${formatBytes(usage.limit ?? 0)}`}</span>
+      </div>
+    </div>
+  )
 }
 
 export function ImageHostPanel() {
@@ -64,8 +106,10 @@ export function ImageHostPanel() {
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
       <h2 className="text-base font-semibold">发布用图床（妙手 / TEMU 抓图）</h2>
       <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-        妙手要从公网下载图片，本机地址（127.0.0.1）它访问不到。填上聚合图床 superbed.cn 的令牌后，导出 TEMU 表格时会把用到的图片自动传到图床，并把表格里的地址换成公网链接；同一张图不会重复上传。
+        妙手要从公网下载图片，本机地址（127.0.0.1）它访问不到。填上聚合图床 superbed.cn 的令牌后，之后生成的每一张图（原图、印花、模特图）都会自动同步到图床，导出 TEMU 表格时直接用图床链接；本机文件丢了也能从图床取回。同一张图不会重复上传。
       </p>
+      {data?.usage && <UsageBar usage={data.usage} />}
+      {data?.usageError && <p className="text-sm text-red-700">读取图床空间失败：{data.usageError}</p>}
       {data && (
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
           <dt className="text-muted-foreground">当前使用</dt>
