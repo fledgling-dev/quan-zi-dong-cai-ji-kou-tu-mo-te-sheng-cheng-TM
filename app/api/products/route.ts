@@ -2,6 +2,7 @@ import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { deleteProducts } from "@/lib/library"
 import { inboxCount } from "@/lib/inbox"
+import { syncBlankModels } from "@/lib/qualify"
 import {
   getAccessKey,
   getSettings,
@@ -30,6 +31,7 @@ export async function DELETE(req: Request) {
 // 商品库可能有上百万条：列表分页，筛选/搜索在数据库里做；ids=1 只返回当前筛选条件下的全部 id，用来「全选」。
 export async function GET(req: Request) {
   kickAuto()
+  void syncBlankModels().catch(() => {})
   const u = new URL(req.url)
   const page = Number(u.searchParams.get("page") ?? 1)
   const size = Number(u.searchParams.get("size") ?? 24)

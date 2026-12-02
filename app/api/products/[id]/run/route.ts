@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { getProduct, updateProduct } from "@/lib/db"
+import { qualifyProduct } from "@/lib/qualify"
 import { parseTargets, runModel, runModels, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
 
 export const maxDuration = 300
 
-type Step = "tone" | "title" | "model" | "models" | "recut" | "all" | "print-repair" | "print-remix"
+type Step = "tone" | "title" | "model" | "models" | "recut" | "all" | "print-repair" | "print-remix" | "qualify"
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id)
@@ -14,8 +15,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
   const body = (await req.json()) as { step: Step; lang?: string; modelId?: number | null; modelIds?: number[]; targets?: string[] }
 
   try {
-    if (body.step === "recut") {
-      updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null, print_tone: null })
+    if (body.step === "qualify") {
+      await qualifyProduct(id)
+    } else if (body.step === "recut") {
+      updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null, print_tone: null, qualified: 0 })
       kickAuto()
     } else if (body.step === "tone") {
       await runTone(id)

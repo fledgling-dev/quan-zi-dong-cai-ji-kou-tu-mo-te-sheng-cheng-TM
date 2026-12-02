@@ -124,6 +124,30 @@ export function InboxPanel({ models, onMoved }: { models: BlankModel[]; onMoved:
         >
           删除选中
         </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true)
+            setMessage(null)
+            try {
+              const res = await fetch("/api/dedupe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "originals" }) })
+              const body = (await res.json().catch(() => ({}))) as { error?: string; inbox?: number; products?: number }
+              if (!res.ok) throw new Error(body.error || "去重失败")
+              const total = (body.inbox ?? 0) + (body.products ?? 0)
+              setMessage(total ? `已清理重复原主图：收集箱 ${body.inbox ?? 0} 张，商品库 ${body.products ?? 0} 个` : "没有发现重复的原主图")
+              await mutate()
+              onMoved()
+            } catch (e) {
+              setMessage(e instanceof Error ? e.message : "去重失败")
+            } finally {
+              setBusy(false)
+            }
+          }}
+        >
+          清理重复原主图
+        </Button>
         {message && (
           <span role="status" className="text-sm text-muted-foreground">
             {message}
