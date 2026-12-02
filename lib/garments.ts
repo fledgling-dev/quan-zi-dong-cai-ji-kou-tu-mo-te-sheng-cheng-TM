@@ -16,7 +16,12 @@ export type Garment = {
   // 默认印花落点：顶部位置、宽度占画面比例、最大高度占画面比例
   front: { py: number; pw: number; maxH: number }
   back: { py: number; pw: number; maxH: number }
+  // 双面款：试穿主图以背面模特的大印花为主，右下角叠一张正面模特的圆形小图（也带印花）。
+  // crop：圆形小图从正面模特图顶部往下裁掉的比例（去掉头部），只留躯干。
+  dual?: { back: Spot; front: Spot; crop: number }
 }
+
+export type Spot = { px?: number; py: number; pw: number; maxH: number }
 
 
 export const GARMENTS: Garment[] = [
@@ -79,6 +84,11 @@ export const GARMENTS: Garment[] = [
     sides: ["front", "back"],
     front: { py: 0.42, pw: 0.3, maxH: 0.3 },
     back: { py: 0.25, pw: 0.4, maxH: 0.4 },
+    dual: {
+      back: { px: 0.5, py: 0.24, pw: 0.5, maxH: 0.4 },
+      front: { px: 0.42, py: 0.38, pw: 0.2, maxH: 0.14 },
+      crop: 0.2,
+    },
   },
   {
     id: "tee-wash",

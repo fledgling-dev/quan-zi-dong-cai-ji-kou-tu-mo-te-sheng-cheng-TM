@@ -1,5 +1,5 @@
 import { db, getProduct, getSettings, updateProduct, type BlankModel, type Side, type Tone } from "./db"
-import { composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
+import { composeDualOnModels, composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import { readFileRel, removeFileRel, saveFile } from "./files"
 import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
 import { aiPrint, type PrintAiMode } from "./print-ai"
@@ -46,18 +46,33 @@ function chosenModel(modelId: number | null | undefined): BlankModel | undefined
 async function composeColor(id: number, garment: string, color: string, opts: { modelId?: number | null; chosen?: BlankModel } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
-  const side: Side = opts.chosen
-    ? opts.chosen.side
-    : (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front")
-      ? (p.print_side ?? (await runSide(id)))
-      : "front"
-
-  let blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId)
-  if (!blank) blank = await generateBlankModel(garment, color, side)
-
-  const jpg = await composeOnModel(blank, await readFileRel(p.print_image))
+  const print = await readFileRel(p.print_image)
+  let blank: BlankModel
+  let jpg: Buffer
+  let usedIds: number[]
+  if (garmentOf(garment).dual) {
+    // 双面款：背面模特放大印花，右下角圆形小图是正面模特 + 小印花；两个面缺哪个就先生成哪个。
+    const pick = async (side: Side) =>
+      (opts.chosen?.side === side ? opts.chosen : undefined) ??
+      pickBlankModel(garment, color, side, opts.modelId) ??
+      (await generateBlankModel(garment, color, side))
+    const back = await pick("back")
+    const front = await pick("front")
+    blank = back
+    jpg = await composeDualOnModels(back, front, print)
+    usedIds = [back.id, front.id]
+  } else {
+    const side: Side = opts.chosen
+      ? opts.chosen.side
+      : (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front")
+        ? (p.print_side ?? (await runSide(id)))
+        : "front"
+    blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId) ?? (await generateBlankModel(garment, color, side))
+    jpg = await composeOnModel(blank, print)
+    usedIds = [blank.id]
+  }
   const rel = await saveFile("model", id, jpg, "jpg")
-  db().prepare("UPDATE blank_models SET uses = uses + 1 WHERE id = ?").run(blank.id)
+  for (const used of usedIds) db().prepare("UPDATE blank_models SET uses = uses + 1 WHERE id = ?").run(used)
   const key = `${garment}:${color}`
   const prev = readImages(getProduct(id)?.model_images ?? null)
   const images = { ...prev, [key]: rel }

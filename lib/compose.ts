@@ -4,7 +4,7 @@ import sharp from "./sharp-lazy"
 import { explainAiError, imageModel, textModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Side, type Tone } from "./db"
 import { hashBuffer, readFileRel, saveFile } from "./files"
-import { colorOf, garmentOf, modelColor } from "./garments"
+import { colorOf, garmentOf, modelColor, type Spot } from "./garments"
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 
@@ -260,22 +260,27 @@ export function pickBlankModel(garmentId: string, colorName: string, side: Side,
 }
 
 // Puts the print on the chest and lets the fabric's own light/shadow modulate it so it reads as printed cloth.
-export async function composeOnModel(blank: BlankModel, printPng: Buffer): Promise<Buffer> {
+export async function composeOnModel(blank: BlankModel, printPng: Buffer, spot?: Spot): Promise<Buffer> {
   const base = sharp(await readFileRel(blank.image))
   const meta = await base.metadata()
   const W = meta.width ?? 768
   const H = meta.height ?? 1024
 
-  const trimmed = await extractInk(printPng)
-  const printW = Math.max(40, Math.round(blank.pw * W))
   const g = garmentOf(blank.garment)
+  const px = spot?.px ?? blank.px
+  const py = spot?.py ?? blank.py
+  const pw = spot?.pw ?? blank.pw
+  const maxH = spot?.maxH ?? (blank.side === "back" ? g.back.maxH : g.front.maxH)
+
+  const trimmed = await extractInk(printPng)
+  const printW = Math.max(40, Math.round(pw * W))
   const resized = sharp(trimmed)
-    .resize({ width: printW, height: Math.round(H * (blank.side === "back" ? g.back.maxH : g.front.maxH)), fit: "inside", kernel: "lanczos3" })
+    .resize({ width: printW, height: Math.round(H * maxH), fit: "inside", kernel: "lanczos3" })
     .sharpen({ sigma: 0.7, m1: 0.8, m2: 1.4 })
   const { data: pr, info: pi } = await resized.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
-  const left = Math.max(0, Math.min(W - pi.width, Math.round(blank.px * W - pi.width / 2)))
-  const top = Math.max(0, Math.min(H - pi.height, Math.round(blank.py * H)))
+  const left = Math.max(0, Math.min(W - pi.width, Math.round(px * W - pi.width / 2)))
+  const top = Math.max(0, Math.min(H - pi.height, Math.round(py * H)))
 
   const region = await sharp(await base.clone().toBuffer())
     .extract({ left, top, width: pi.width, height: pi.height })
@@ -313,6 +318,46 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer): Promi
     .toBuffer()
   return sharp(await base.toBuffer())
     .composite([{ input: patch, left, top }])
+    .jpeg({ quality: 93 })
+    .toBuffer()
+}
+
+// Double-sided layout: the back model carries the big print, and a round inset at the bottom-right shows the
+// front model of the same tee with the small chest print.
+export async function composeDualOnModels(back: BlankModel, front: BlankModel, printPng: Buffer): Promise<Buffer> {
+  const dual = garmentOf(back.garment).dual
+  if (!dual) return composeOnModel(back, printPng)
+
+  const big = await composeOnModel(back, printPng, dual.back)
+  const small = await composeOnModel(front, printPng, dual.front)
+  const bigMeta = await sharp(big).metadata()
+  const smallMeta = await sharp(small).metadata()
+  const W = bigMeta.width ?? 768
+  const H = bigMeta.height ?? 1024
+  const fw = smallMeta.width ?? 768
+  const fh = smallMeta.height ?? 1024
+
+  const cropTop = Math.round(fh * dual.crop)
+  const side = Math.max(1, Math.min(fw, fh - cropTop))
+  const diameter = Math.round(W * 0.4)
+  const ring = Math.max(4, Math.round(W * 0.008))
+  const outer = diameter + ring * 2
+  const margin = Math.round(W * 0.03)
+
+  const disc = (d: number) => Buffer.from(`<svg width="${d}" height="${d}"><circle cx="${d / 2}" cy="${d / 2}" r="${d / 2}" fill="#fff"/></svg>`)
+  const inset = await sharp(small)
+    .extract({ left: Math.round((fw - side) / 2), top: cropTop, width: side, height: side })
+    .resize(diameter, diameter, { fit: "cover" })
+    .ensureAlpha()
+    .composite([{ input: disc(diameter), blend: "dest-in" }])
+    .png()
+    .toBuffer()
+
+  return sharp(big)
+    .composite([
+      { input: disc(outer), left: W - outer - margin, top: H - outer - margin },
+      { input: inset, left: W - outer - margin + ring, top: H - outer - margin + ring },
+    ])
     .jpeg({ quality: 93 })
     .toBuffer()
 }
