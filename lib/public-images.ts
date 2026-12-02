@@ -1,19 +1,45 @@
 import crypto from "node:crypto"
-import { db } from "./db"
+import { db, getSetting } from "./db"
 import { readFileRel } from "./files"
 
 const TYPES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" }
+const SUPERBED_UPLOAD = "https://api.superbed.cn/upload"
+
+// 令牌填在「设置」里存进本机数据库，也可以用环境变量 SUPERBED_TOKEN；绝不写进代码。
+export function superbedToken() {
+  return (process.env.SUPERBED_TOKEN || getSetting("superbedToken", "")).trim()
+}
 
 export function cloudConfigured() {
-  return Boolean(process.env.TM_LICENSE_KEY && process.env.TM_LICENSE_SERVERS)
+  return Boolean(superbedToken()) || Boolean(process.env.TM_LICENSE_KEY && process.env.TM_LICENSE_SERVERS)
 }
 
 function cached(hash: string) {
   return (db().prepare("SELECT url FROM public_urls WHERE hash = ?").get(hash) as { url: string } | undefined)?.url
 }
 
+// Superbed（聚合图床）简易上传：multipart 里放 token 和 file，返回 { err: 0, url }。
+export async function uploadToSuperbed(buf: Buffer, ext: string, token: string): Promise<string> {
+  const form = new FormData()
+  form.append("token", token)
+  form.append("file", new Blob([new Uint8Array(buf)], { type: TYPES[ext] || "image/jpeg" }), `pod-${Date.now()}.${ext}`)
+  const res = await fetch(SUPERBED_UPLOAD, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) })
+  const data = (await res.json().catch(() => ({}))) as { err?: number; url?: string; msg?: string; error?: string }
+  if (res.ok && data.err === 0 && data.url) return data.url
+  throw new Error(data.msg || data.error || `图床返回 ${res.status}`)
+}
+
 async function uploadOne(buf: Buffer, ext: string): Promise<string> {
   const hash = crypto.createHash("sha1").update(buf).digest("hex")
+  const token = superbedToken()
+  if (token) {
+    const key = `sb:${hash}`
+    const hit = cached(key)
+    if (hit) return hit
+    const url = await uploadToSuperbed(buf, ext, token)
+    db().prepare("INSERT OR REPLACE INTO public_urls (hash, url) VALUES (?, ?)").run(key, url)
+    return url
+  }
   const hit = cached(hash)
   if (hit) return hit
   const servers = (process.env.TM_LICENSE_SERVERS || "").split(",").filter(Boolean)

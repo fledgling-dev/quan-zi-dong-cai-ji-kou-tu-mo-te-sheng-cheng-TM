@@ -153,7 +153,7 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
           </fieldset>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <div className="col-span-2 md:col-span-4">
-              <Field label="图片地址前缀（留空：已联网验证卡密时自动把图片传到公网，妙手可直接读取；手动填写则用你自己的公网域名）">
+              <Field label="图片地址前缀（留空：已在「分机与安装」里填了图床令牌，或已联网验证卡密时，自动把图片传到公网，妙手可直接读取；手动填写则用你自己的公网域名）">
                 <input
                   className={FIELD}
                   placeholder="https://你的域名"
