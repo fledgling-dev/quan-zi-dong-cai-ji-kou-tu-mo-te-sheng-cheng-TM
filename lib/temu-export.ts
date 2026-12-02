@@ -110,10 +110,11 @@ export function buildRows(listings: Listing[], o: TemuOptions, urlOf: (rel: stri
   for (const { product: p, garment, variants } of listings) {
     if (variants.length === 0) continue
     const id = mainId(p, garment.id)
-    const main = urlOf(variants[0].rel)
     const title = cleanTitle(p)
     const attrs = garment.area ? `最大设计区域:${garment.area}` : ""
     variants.forEach((v, ci) => {
+      // 主图和 SKU 图都取这一行自己颜色的模特图，不同颜色的行链接不会相同，避免货不对板
+      const main = urlOf(v.rel)
       o.sizes.forEach((size, i) => {
         rows.push([
           id,

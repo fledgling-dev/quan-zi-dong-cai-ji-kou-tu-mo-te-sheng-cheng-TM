@@ -76,9 +76,14 @@ export async function POST(req: Request) {
     const wanted = colors.length ? colors : p.print_image || p.model_image ? [toneColor(p.print_tone)] : []
     for (const gid of options.garments) {
       const variants: Listing["variants"] = []
+      const used = new Set<string>()
       for (const color of wanted) {
         const rel = await colorModelImage(p.id, gid, color, false)
-        if (rel) variants.push({ color, rel })
+        // 同一张图不能同时当两个颜色的图，否则下载到的货和颜色对不上
+        if (rel && !used.has(rel)) {
+          used.add(rel)
+          variants.push({ color, rel })
+        }
       }
       listings.push({ product: p, garment: garmentOf(gid), variants })
     }
