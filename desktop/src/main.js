@@ -233,8 +233,28 @@ function portOpen(port) {
   })
 }
 
-// Node's fetch ignores the Windows system proxy, so the host is told which proxy to use for Gemini.
-async function detectProxy() {
+// Only Google AI may use the VPN. The proxy is detected once, handed to the host/engine for Gemini calls only,
+// and every other request (image hosting, licence, collecting shop pages, model download) stays on the local network.
+const PROXY_ENV_KEY = /^(https?_proxy|all_proxy|no_proxy|node_use_env_proxy)$/i
+const GOOGLE_HOSTS = ['generativelanguage.googleapis.com', 'aistudio.google.com']
+
+function withoutProxyEnv(env) {
+  const out = {}
+  for (const key of Object.keys(env)) if (!PROXY_ENV_KEY.test(key)) out[key] = env[key]
+  out.NO_PROXY = '*'
+  out.no_proxy = '*'
+  return out
+}
+
+function envProxy() {
+  for (const key of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']) {
+    const v = String(process.env[key] || '').trim()
+    if (/^https?:\/\//i.test(v)) return v
+  }
+  return ''
+}
+
+async function findProxy() {
   try {
     const rules = String(await session.defaultSession.resolveProxy('https://generativelanguage.googleapis.com'))
     for (const part of rules.split(';')) {
@@ -242,10 +262,39 @@ async function detectProxy() {
       if (m) return (m[1].toUpperCase() === 'HTTPS' ? 'https://' : 'http://') + m[2]
     }
   } catch {}
+  const fromEnv = envProxy()
+  if (fromEnv) return fromEnv
   for (const port of [7890, 7897, 10809, 7899, 1080, 20171]) {
     if (await portOpen(port)) return 'http://127.0.0.1:' + port
   }
   return ''
+}
+
+let proxyPromise = null
+function detectProxy() {
+  if (!proxyPromise) proxyPromise = findProxy().catch(() => '')
+  return proxyPromise
+}
+
+// Chromium (the console window and the collector browser) would otherwise send everything through the system proxy.
+async function routeOnlyGoogleThroughProxy() {
+  const proxy = await detectProxy()
+  if (!proxy) return
+  let target
+  try {
+    const u = new URL(proxy)
+    target = (u.protocol === 'https:' ? 'HTTPS ' : 'PROXY ') + u.host
+  } catch {
+    return
+  }
+  const pac =
+    'function FindProxyForURL(url, host) { var g = ' +
+    JSON.stringify(GOOGLE_HOSTS) +
+    '; for (var i = 0; i < g.length; i++) { if (host === g[i]) return ' +
+    JSON.stringify(target) +
+    '; } return "DIRECT"; }'
+  const config = { mode: 'pac_script', pacScript: 'data:application/x-ns-proxy-autoconfig;base64,' + Buffer.from(pac).toString('base64') }
+  await Promise.all([session.defaultSession.setProxy(config), session.fromPartition(PARTITION).setProxy(config)]).catch(() => {})
 }
 
 function saveGatewayKey(key) {
@@ -307,7 +356,7 @@ function startEngine(port, host) {
       windowsHide: true,
       stdio: ['ignore', logFd('engine.log'), logFd('engine.log')],
       env: {
-        ...process.env,
+        ...withoutProxyEnv(process.env),
         POD_MODEL_DIR: path.join(app.getPath('userData'), 'pod-models'),
         POD_BUNDLED_MODEL_DIR: path.join(found.dir, 'models'),
       },
@@ -427,7 +476,7 @@ async function startHostOnce() {
   const systemProxy = await detectProxy().catch(() => '')
   ensureLibvipsBesideExe(dir)
   const hostEnv = withNativeLibPath({
-      ...process.env,
+      ...withoutProxyEnv(process.env),
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
       PORT: String(port),
@@ -1497,8 +1546,9 @@ app.on('second-instance', () => {
   }
 })
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!gotLock) return
+  await routeOnlyGoogleThroughProxy()
   values = readJson(dataFile())
   placePortableExeInAppHome()
   session.fromPartition(PARTITION).on('will-download', (_e, item) => {

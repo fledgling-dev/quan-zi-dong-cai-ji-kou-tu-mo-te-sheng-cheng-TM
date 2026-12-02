@@ -2,7 +2,7 @@ import type { generateImage, generateText } from "ai"
 import { createGoogleGenerativeAI } from "@ai-sdk/google"
 import { ProxyAgent, fetch as undiciFetch } from "undici"
 import { IMAGE_MODEL, TEXT_MODEL } from "./config"
-import { getMattingConfig } from "./engine"
+import { getMattingConfig, googleProxy } from "./engine"
 
 type TextModel = Parameters<typeof generateText>[0]["model"]
 type ImageModel = Parameters<typeof generateImage>[0]["model"]
@@ -37,29 +37,16 @@ function hasGatewayAuth(): boolean {
 const NO_KEY_MESSAGE =
   "未设置 Google API Key：请到「抠图工具 → 引擎与 Google AI」填写 Gemini Key（aistudio.google.com 免费申请），需要代理的话一并填写代理地址"
 
-// A proxy typed into the settings wins; otherwise use the one the desktop app detected from the system.
-function effectiveProxy(configured: string): string {
-  return (
-    configured.trim() ||
-    process.env.POD_SYSTEM_PROXY ||
-    process.env.HTTPS_PROXY ||
-    process.env.https_proxy ||
-    process.env.HTTP_PROXY ||
-    process.env.http_proxy ||
-    ""
-  )
-}
-
 export function textModel(): TextModel {
-  const { googleKey, proxy } = getMattingConfig()
-  if (googleKey) return googleProvider(googleKey, effectiveProxy(proxy))(GOOGLE_TEXT_MODEL)
+  const { googleKey } = getMattingConfig()
+  if (googleKey) return googleProvider(googleKey, googleProxy())(GOOGLE_TEXT_MODEL)
   if (hasGatewayAuth()) return TEXT_MODEL
   throw new Error(NO_KEY_MESSAGE)
 }
 
 export function imageModel(): ImageModel {
-  const { googleKey, proxy } = getMattingConfig()
-  if (googleKey) return googleProvider(googleKey, effectiveProxy(proxy)).image(GOOGLE_IMAGE_MODEL)
+  const { googleKey } = getMattingConfig()
+  if (googleKey) return googleProvider(googleKey, googleProxy()).image(GOOGLE_IMAGE_MODEL)
   if (hasGatewayAuth()) return IMAGE_MODEL
   throw new Error(NO_KEY_MESSAGE)
 }
@@ -83,7 +70,7 @@ export function explainAiError(e: unknown): Error {
   }
   if (/ETIMEDOUT|ECONNREFUSED|ECONNRESET|ENOTFOUND|UND_ERR|fetch failed|timed out|Cannot connect/i.test(text)) {
     return new Error(
-      `连不上 Gemini（当前代理：${effectiveProxy(getMattingConfig().proxy) || "未检测到"}）：请确认代理软件已开启，并在「引擎与 Google AI」里填写代理软件的 HTTP 代理地址（例如 http://127.0.0.1:7890，端口看代理软件的设置）`,
+      `连不上 Gemini（当前代理：${googleProxy() || "未检测到"}）：请确认代理软件已开启，并在「引擎与 Google AI」里填写代理软件的 HTTP 代理地址（例如 http://127.0.0.1:7890，端口看代理软件的设置）`,
     )
   }
   return e instanceof Error ? e : new Error(raw)

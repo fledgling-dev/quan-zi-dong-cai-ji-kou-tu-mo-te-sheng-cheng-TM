@@ -118,16 +118,30 @@ export function prefsToQuery(p: MattingPrefs): string {
   return q.toString()
 }
 
+// The only proxy in the app, and only Google AI calls may use it: a proxy typed into the settings wins,
+// otherwise the one the desktop app detected from the system.
+export function googleProxy(): string {
+  return (
+    getMattingConfig().proxy.trim() ||
+    process.env.POD_SYSTEM_PROXY ||
+    process.env.HTTPS_PROXY ||
+    process.env.https_proxy ||
+    process.env.HTTP_PROXY ||
+    process.env.http_proxy ||
+    ""
+  )
+}
+
 export async function engineMatte(image: Buffer, prefs: MattingPrefs) {
   const base = engineUrl()
   if (!base) throw new Error("抠图引擎未启动。请使用 Windows 桌面版，或在本机运行 python sub_machine.py --serve 3211 并在「引擎设置」填入地址")
-  const { googleKey, proxy } = getMattingConfig()
+  const { googleKey } = getMattingConfig()
   let res: Response
   try {
     res = await fetch(`${base}/matte?${prefsToQuery(prefs)}`, {
       method: "POST",
       body: new Uint8Array(image),
-      headers: { "x-google-key": googleKey, "x-proxy": proxy },
+      headers: { "x-google-key": googleKey, "x-proxy": googleProxy() },
       signal: AbortSignal.timeout(240000),
     })
   } catch {
