@@ -32,10 +32,29 @@ function num(v: unknown, fallback: number) {
   return Number.isFinite(n) && n >= 0 ? n : fallback
 }
 
+// 本机或内网地址妙手访问不到，不能当作"手动填写的公网前缀"。
+function isPrivatePrefix(prefix: string) {
+  try {
+    const h = new URL(prefix).hostname
+    return (
+      h === "localhost" ||
+      h === "[::1]" ||
+      h.endsWith(".local") ||
+      /^127\./.test(h) ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    )
+  } catch {
+    return false
+  }
+}
+
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as Body
   const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "localhost"
   const proto = req.headers.get("x-forwarded-proto") || (host.startsWith("localhost") ? "http" : "https")
+  const manualPrefix = body.prefix?.trim() && !isPrivatePrefix(body.prefix.trim()) ? body.prefix.trim() : ""
 
   const sizes = text(body.sizes, DEFAULT_TEMU_OPTIONS.sizes.join(","))
     .split(/[,，\s]+/)
@@ -46,7 +65,7 @@ export async function POST(req: Request) {
   const colors = (Array.isArray(body.colors) ? body.colors : []).filter((c) => COLOR_NAMES.includes(c))
 
   const options: TemuOptions = {
-    prefix: text(body.prefix, `${proto}://${host}`),
+    prefix: manualPrefix || `${proto}://${host}`,
     currency: text(body.currency, DEFAULT_TEMU_OPTIONS.currency),
     price: text(body.price, DEFAULT_TEMU_OPTIONS.price),
     stock: text(body.stock, DEFAULT_TEMU_OPTIONS.stock),
@@ -92,7 +111,7 @@ export async function POST(req: Request) {
   // 妙手/TEMU 需要从公网下载图片：没有手动填写地址前缀时，把图片传到卡密服务器的公网存储
   let urlOf: ((rel: string) => string) | undefined
   let uploadFailed = 0
-  if (!body.prefix?.trim() && cloudConfigured()) {
+  if (!manualPrefix && cloudConfigured()) {
     const rels = listings.flatMap((l) => l.variants.map((v) => v.rel))
     const { urls, failed } = await publishImages(rels)
     uploadFailed = failed.size
@@ -115,7 +134,8 @@ export async function POST(req: Request) {
       "x-skipped": String(listings.length - count),
       "x-upload-failed": String(uploadFailed),
       "x-public-urls": urlOf ? "1" : "0",
-      "access-control-expose-headers": "x-exported, x-listings, x-skipped, x-upload-failed, x-public-urls",
+      "x-local-urls": !manualPrefix && !urlOf ? "1" : "0",
+      "access-control-expose-headers": "x-exported, x-listings, x-skipped, x-upload-failed, x-public-urls, x-local-urls",
     },
   })
 }

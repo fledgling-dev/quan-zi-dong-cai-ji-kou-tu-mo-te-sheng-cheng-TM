@@ -8,6 +8,7 @@ export type InboxItem = {
   source_url: string | null
   original_title: string
   original_image: string | null
+  image_hash: string | null
   created_by: string | null
   created_at: string
 }
@@ -62,9 +63,10 @@ export async function moveInboxToLibrary(scope: Scope & { targets: string[] }): 
   if (!rows.length) return { moved: 0, skipped: 0 }
   const targets = scope.targets.length ? JSON.stringify(scope.targets) : null
   const exists = db().prepare("SELECT 1 FROM products WHERE source_url = ?")
+  const sameImage = db().prepare("SELECT 1 FROM products WHERE image_hash = ?")
   const insert = db().prepare(
-    `INSERT INTO products (site, lang, source_url, original_title, original_image, target_models, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO products (site, lang, source_url, original_title, original_image, image_hash, target_models, created_by, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
   const del = db().prepare("DELETE FROM inbox WHERE id = ?")
   const duplicated: string[] = []
@@ -73,10 +75,10 @@ export async function moveInboxToLibrary(scope: Scope & { targets: string[] }): 
   try {
     const ts = now()
     for (const r of rows) {
-      if (r.source_url && exists.get(r.source_url)) {
+      if ((r.source_url && exists.get(r.source_url)) || (r.image_hash && sameImage.get(r.image_hash))) {
         if (r.original_image) duplicated.push(r.original_image)
       } else {
-        insert.run(r.site, r.lang, r.source_url, r.original_title, r.original_image, targets, r.created_by, ts, ts)
+        insert.run(r.site, r.lang, r.source_url, r.original_title, r.original_image, r.image_hash, targets, r.created_by, ts, ts)
         moved++
       }
       del.run(r.id)

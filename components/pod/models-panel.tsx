@@ -210,7 +210,16 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
       const res = await fetch("/api/models/upload", { method: "POST", body: form })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || "上传失败")
-      return `已添加 ${data.added.length} 个模特，请逐个调整印花落点`
+      const skipped = data.skipped ? `，${data.skipped} 张已存在已跳过` : ""
+      return `已添加 ${data.added.length} 个模特${skipped}，已自动传到图床${data.added.length ? "，请逐个调整印花落点" : ""}`
+    })
+
+  const dedupe = () =>
+    run("dedupe", async () => {
+      const res = await fetch("/api/dedupe", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "models" }) })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error || "去重失败")
+      return data.models ? `已清理 ${data.models} 个重复模特` : "没有发现重复的模特"
     })
 
   const importFile = (file: File) =>
@@ -284,6 +293,9 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
         <input ref={importInput} type="file" accept="application/json,.json" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
         <Button variant="ghost" disabled={!!busy} onClick={() => importInput.current?.click()}>
           导入模特库
+        </Button>
+        <Button variant="ghost" disabled={!!busy || models.length === 0} onClick={dedupe}>
+          {busy === "dedupe" ? "清理中…" : "清理重复模特"}
         </Button>
         <Button variant="ghost" disabled={models.length === 0} onClick={() => (window.location.href = "/api/models/export")}>
           导出模特库

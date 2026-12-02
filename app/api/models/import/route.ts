@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { db, now } from "@/lib/db"
-import { saveFile } from "@/lib/files"
+import { hashBuffer, saveFile } from "@/lib/files"
+import { syncBlankModels } from "@/lib/qualify"
 
 export const maxDuration = 120
 
@@ -16,14 +17,18 @@ export async function POST(req: Request) {
   let count = 0
   for (const m of body.models) {
     if ((m.tone !== "black" && m.tone !== "white") || !m.image) continue
+    const buf = Buffer.from(m.image, "base64")
+    const hash = hashBuffer(buf)
+    if (db().prepare("SELECT 1 FROM blank_models WHERE hash = ?").get(hash)) continue
     const info = db()
       .prepare(
         "INSERT INTO blank_models (tone, side, garment, color, image, name, note, enabled, source, px, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)",
       )
       .run(m.tone, m.side === "back" ? "back" : "front", garmentOf(m.garment).id, COLOR_NAMES.includes(m.color ?? "") ? m.color! : "", m.name ?? "", m.note ?? "", m.enabled === 0 ? 0 : 1, m.source === "upload" ? "upload" : "ai", m.px ?? 0.5, m.py ?? 0.36, m.pw ?? 0.34, now())
     const id = Number(info.lastInsertRowid)
-    db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(await saveFile("blank", id, Buffer.from(m.image, "base64"), "jpg"), id)
+    db().prepare("UPDATE blank_models SET image = ?, hash = ? WHERE id = ?").run(await saveFile("blank", id, buf, "jpg"), hash, id)
     count++
   }
+  await syncBlankModels(true).catch(() => {})
   return NextResponse.json({ ok: true, count })
 }

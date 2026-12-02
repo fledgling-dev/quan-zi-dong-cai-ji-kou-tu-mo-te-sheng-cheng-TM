@@ -2,7 +2,8 @@ import sharp from "@/lib/sharp-lazy"
 import { NextResponse } from "next/server"
 import { db, now } from "@/lib/db"
 import { detectShirtTone } from "@/lib/compose"
-import { saveFile } from "@/lib/files"
+import { hashBuffer, saveFile } from "@/lib/files"
+import { syncBlankModels } from "@/lib/qualify"
 import { COLOR_NAMES, DEFAULT_GARMENT, colorOf, garmentOf, toneColor } from "@/lib/garments"
 
 export const maxDuration = 120
@@ -17,6 +18,7 @@ export async function POST(req: Request) {
   const files = form.getAll("files").filter((f): f is File => f instanceof File)
   if (!files.length) return NextResponse.json({ error: "没有选择图片" }, { status: 400 })
   const added: number[] = []
+  let skipped = 0
   for (const file of files) {
     try {
       const jpeg = await sharp(Buffer.from(await file.arrayBuffer()))
@@ -25,6 +27,11 @@ export async function POST(req: Request) {
         .flatten({ background: "#ffffff" })
         .jpeg({ quality: 92 })
         .toBuffer()
+      const hash = hashBuffer(jpeg)
+      if (db().prepare("SELECT 1 FROM blank_models WHERE hash = ?").get(hash)) {
+        skipped++
+        continue
+      }
       const picked = COLOR_NAMES.includes(colorField) ? colorOf(colorField) : null
       const tone = picked ? (picked.dark ? "black" : "white") : await detectShirtTone(jpeg)
       const color = picked ? picked.name : toneColor(tone)
@@ -32,12 +39,13 @@ export async function POST(req: Request) {
         .prepare("INSERT INTO blank_models (tone, side, garment, color, image, name, source, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, 'upload', ?, ?, ?)")
         .run(tone, side, garment.id, color, file.name.replace(/\.[^.]+$/, "").slice(0, 40), spot.py, spot.pw, now())
       const id = Number(info.lastInsertRowid)
-      db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(await saveFile("blank", id, jpeg, "jpg"), id)
+      db().prepare("UPDATE blank_models SET image = ?, hash = ? WHERE id = ?").run(await saveFile("blank", id, jpeg, "jpg"), hash, id)
       added.push(id)
     } catch {
       // skip files that are not images
     }
   }
-  if (!added.length) return NextResponse.json({ error: "图片无法读取" }, { status: 400 })
-  return NextResponse.json({ ok: true, added })
+  if (!added.length && !skipped) return NextResponse.json({ error: "图片无法读取" }, { status: 400 })
+  await syncBlankModels(true).catch(() => {})
+  return NextResponse.json({ ok: true, added, skipped })
 }

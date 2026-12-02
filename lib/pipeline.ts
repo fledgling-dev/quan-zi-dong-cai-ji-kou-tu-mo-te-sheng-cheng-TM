@@ -1,6 +1,6 @@
 import { db, getProduct, getSettings, updateProduct, type BlankModel, type Side, type Tone } from "./db"
 import { composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
-import { readFileRel, saveFile } from "./files"
+import { readFileRel, removeFileRel, saveFile } from "./files"
 import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
 import { aiPrint, type PrintAiMode } from "./print-ai"
 import { generateTitle } from "./titles"
@@ -58,9 +58,23 @@ async function composeColor(id: number, garment: string, color: string, opts: { 
   const jpg = await composeOnModel(blank, await readFileRel(p.print_image))
   const rel = await saveFile("model", id, jpg, "jpg")
   db().prepare("UPDATE blank_models SET uses = uses + 1 WHERE id = ?").run(blank.id)
-  const images = { ...readImages(getProduct(id)?.model_images ?? null), [`${garment}:${color}`]: rel }
-  updateProduct(id, { model_images: JSON.stringify(images) })
-  return { rel, blankId: blank.id }
+  const key = `${garment}:${color}`
+  const prev = readImages(getProduct(id)?.model_images ?? null)
+  const images = { ...prev, [key]: rel }
+  updateProduct(id, { model_images: JSON.stringify(images), qualified: 0 })
+  return { rel, blankId: blank.id, replaced: prev[key] }
+}
+
+// 同一个款式颜色重新合成后，旧的试穿图（和被替换的旧主图/旧印花）不再被引用，直接删掉，图库里不留重复。
+function dropUnused(id: number, rels: (string | null | undefined)[]) {
+  const p = getProduct(id)
+  if (!p) return
+  const used = new Set<string>(
+    [p.original_image, p.print_image, p.model_image, ...Object.values(readImages(p.model_images))].filter(
+      (r): r is string => !!r,
+    ),
+  )
+  for (const rel of new Set(rels)) if (rel && !used.has(rel)) void removeFileRel(rel)
 }
 
 export async function runModel(id: number, opts: { modelId?: number | null } = {}) {
@@ -69,13 +83,15 @@ export async function runModel(id: number, opts: { modelId?: number | null } = {
   // 指定了模特就严格按它的款式、颜色、正反面合成；没指定才按印花深浅自动选黑/白短袖
   const chosen = chosenModel(opts.modelId)
   if (chosen) {
-    const { rel, blankId } = await composeColor(id, chosen.garment, modelColor(chosen), { chosen })
+    const { rel, blankId, replaced } = await composeColor(id, chosen.garment, modelColor(chosen), { chosen })
     updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
+    dropUnused(id, [replaced, p.model_image])
     return
   }
   const tone = p.print_tone ?? (await runTone(id))
-  const { rel, blankId } = await composeColor(id, DEFAULT_GARMENT, toneColor(tone), opts)
+  const { rel, blankId, replaced } = await composeColor(id, DEFAULT_GARMENT, toneColor(tone), opts)
   updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
+  dropUnused(id, [replaced, p.model_image])
 }
 
 // 目标可以是「款式:颜色」（如 tee:紫色，没有该色模特时自动生成），也兼容老数据里的模特 id。
@@ -103,6 +119,7 @@ export async function runModels(id: number, targets: Target[]) {
   const errors: string[] = []
   let main = false
   let done = 0
+  const replacedFiles: (string | undefined)[] = [p.model_image ?? undefined]
   for (const target of targets) {
     let garment: string
     let color: string
@@ -120,7 +137,8 @@ export async function runModels(id: number, targets: Target[]) {
     if (seen.has(key)) continue
     seen.add(key)
     try {
-      const { rel, blankId } = await composeColor(id, garment, color, chosen ? { chosen } : {})
+      const { rel, blankId, replaced } = await composeColor(id, garment, color, chosen ? { chosen } : {})
+      replacedFiles.push(replaced)
       if (!main) {
         updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
         main = true
@@ -130,6 +148,7 @@ export async function runModels(id: number, targets: Target[]) {
       errors.push(`${garmentOf(garment).name}·${color}：${message(e)}`)
     }
   }
+  dropUnused(id, replacedFiles)
   if (!done) throw new Error(errors.join("；").slice(0, 300) || "选的模特已被删除，请重新选择")
   if (errors.length) updateProduct(id, { pipeline_error: `部分失败：${errors.join("；")}`.slice(0, 300) })
 }
@@ -165,7 +184,8 @@ export async function runPrintAi(id: number, mode: PrintAiMode, opts: { lang?: s
     original: p.original_image ? await readFileRel(p.original_image) : null,
   })
   const rel = await saveFile("print", id, png, "png")
-  updateProduct(id, { print_image: rel, print_tone: await detectTone(png), cut_by: mode === "repair" ? "AI 修复" : "AI 二创", pipeline_error: null })
+  updateProduct(id, { print_image: rel, print_tone: await detectTone(png), cut_by: mode === "repair" ? "AI 修复" : "AI 二创", pipeline_error: null, qualified: 0 })
+  dropUnused(id, [p.print_image])
   if (mode === "remix") await runTitle(id, opts.lang)
   await runModel(id, { modelId: p.model_id })
 }

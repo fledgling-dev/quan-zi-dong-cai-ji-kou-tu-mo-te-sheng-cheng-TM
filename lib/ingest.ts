@@ -1,7 +1,7 @@
 import { kickAuto } from "./auto"
 import { db, getAccessKey, getSettings, now, updateProduct } from "./db"
 import { langFromSite } from "./config"
-import { extFromType, saveFile } from "./files"
+import { extFromType, hashBuffer, saveFile } from "./files"
 
 export function checkKey(req: Request): boolean {
   const key = req.headers.get("x-pod-key") || new URL(req.url).searchParams.get("key")
@@ -56,26 +56,33 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
   }
   if (!image) throw new Error("缺少主图（imageUrl 或 imageBase64）")
 
+  // 同一张原主图（内容一样）收集箱和商品库里都只留一份，不管链接是不是同一个。
+  const hash = hashBuffer(image.buf)
+
   if ((input.target ?? getSettings().ingestTarget) === "inbox") {
-    const dup = sourceUrl
-      ? ((db().prepare("SELECT id FROM inbox WHERE source_url = ?").get(sourceUrl) ??
-          db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl)) as { id: number } | undefined)
-      : undefined
-    if (dup) return { id: dup.id, created: false, inbox: true }
+    const dup = (sourceUrl
+      ? (db().prepare("SELECT id FROM inbox WHERE source_url = ?").get(sourceUrl) ??
+        db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl))
+      : undefined) ??
+      db().prepare("SELECT id FROM inbox WHERE image_hash = ?").get(hash) ??
+      db().prepare("SELECT id FROM products WHERE image_hash = ?").get(hash)
+    if (dup) return { id: (dup as { id: number }).id, created: false, inbox: true }
     const info = db()
       .prepare(
-        `INSERT INTO inbox (site, lang, source_url, original_title, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO inbox (site, lang, source_url, original_title, image_hash, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(site, lang, sourceUrl, title, input.device ?? null, now())
+      .run(site, lang, sourceUrl, title, hash, input.device ?? null, now())
     const inboxId = Number(info.lastInsertRowid)
     const rel = await saveFile("orig", inboxId, image.buf, extFromType(image.type, input.imageUrl))
     db().prepare("UPDATE inbox SET original_image = ? WHERE id = ?").run(rel, inboxId)
     return { id: inboxId, created: true, inbox: true }
   }
 
-  const existing = sourceUrl
+  const existing = (sourceUrl
     ? (db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl) as { id: number } | undefined)
-    : undefined
+    : undefined) ?? (db().prepare("SELECT id FROM products WHERE image_hash = ?").get(hash) as { id: number } | undefined)
+  const sameHash = existing && (db().prepare("SELECT image_hash FROM products WHERE id = ?").get(existing.id) as { image_hash: string | null }).image_hash === hash
+  if (sameHash) return { id: existing!.id, created: false }
 
   let id: number
   let created = false
@@ -96,6 +103,8 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
   const rel = await saveFile("orig", id, image.buf, extFromType(image.type, input.imageUrl))
   updateProduct(id, {
     original_image: rel,
+    image_hash: hash,
+    qualified: 0,
     original_title: title || undefined,
     site,
     lang,

@@ -177,6 +177,9 @@ export function ProductCard({
           {CUT_LABEL[p.cut_status]}
           {p.cut_by ? ` · ${p.cut_by}` : ""}
         </span>
+        {p.qualified ? (
+          <span className="rounded-md bg-emerald-600 px-2 py-1 font-medium text-white">已合格 · 已传图床</span>
+        ) : null}
         {p.print_tone && (
           <span className="rounded-md bg-secondary px-2 py-1">
             对标主体：{p.print_tone === "black" ? "黑色 T 恤" : "白色 T 恤"}
@@ -399,6 +402,15 @@ export function ProductCard({
           onClick={() => run("print-remix", { lang: p.lang })}
         >
           {busy === "print-remix" ? "AI 二创中…" : "AI 二次创作"}
+        </Button>
+        <Button
+          size="sm"
+          variant={p.qualified ? "secondary" : "default"}
+          disabled={!!busy || !p.original_image || (!p.model_image && variants.length === 0)}
+          title="确认原主图、印花和模特试穿图都合格后，把它们上传到图床"
+          onClick={() => run("qualify")}
+        >
+          {busy === "qualify" ? "上传图床中…" : p.qualified ? "已合格并上传图床（重新上传）" : "合格，上传图床"}
         </Button>
         <Button size="sm" variant="ghost" disabled={gallery.length === 0} onClick={downloadAll}>
           一键下载（{gallery.length}）

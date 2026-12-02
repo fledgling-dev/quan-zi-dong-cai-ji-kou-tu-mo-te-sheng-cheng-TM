@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { generateBlankModel } from "@/lib/compose"
+import { syncBlankModels } from "@/lib/qualify"
 import { COLOR_NAMES, GARMENTS, colorOf, garmentOf } from "@/lib/garments"
 
 export const maxDuration = 300
@@ -18,6 +19,7 @@ export async function POST(req: Request) {
       body.side === "back" ? "back" : "front",
       body.gender === "female" ? "female" : "male",
     )
+    await syncBlankModels(true).catch(() => {})
     return NextResponse.json({ ok: true, model })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "生成失败" }, { status: 500 })

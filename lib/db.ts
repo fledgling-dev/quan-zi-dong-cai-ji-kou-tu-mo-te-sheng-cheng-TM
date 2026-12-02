@@ -34,6 +34,10 @@ export type Product = {
   title_lang: string | null
   keywords: string | null
   pipeline_error: string | null
+  // 点过「合格」并已把原主图、印花、试穿图传到图床；之后重新生成图片会清零，需要再点一次
+  qualified: number
+  // 原主图内容指纹，不同链接采到同一张图时用它去重
+  image_hash: string | null
   created_by: string | null
   created_at: string
   updated_at: string
@@ -54,6 +58,8 @@ export type BlankModel = {
   note: string
   enabled: number
   source: "ai" | "upload"
+  // 模特图内容指纹，上传/导入同一张图时去重
+  hash: string | null
   created_at: string
 }
 
@@ -193,6 +199,18 @@ function open(): DatabaseSync {
     }
   }
   db.exec("CREATE TABLE IF NOT EXISTS public_urls (hash TEXT PRIMARY KEY, url TEXT NOT NULL)")
+  for (const stmt of [
+    "ALTER TABLE products ADD COLUMN qualified INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE products ADD COLUMN image_hash TEXT",
+    "ALTER TABLE inbox ADD COLUMN image_hash TEXT",
+    "ALTER TABLE blank_models ADD COLUMN hash TEXT",
+  ]) {
+    try {
+      db.exec(stmt)
+    } catch {
+      // column already exists, or the inbox table is created below
+    }
+  }
   try {
     db.exec("ALTER TABLE products ADD COLUMN target_models TEXT")
   } catch {

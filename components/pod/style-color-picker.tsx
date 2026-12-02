@@ -2,6 +2,7 @@
 
 import type { BlankModel } from "@/lib/db"
 import { COLORS, GARMENTS, modelColor } from "@/lib/garments"
+import { fileUrl } from "./api"
 
 export const targetKey = (garment: string, color: string) => `${garment}:${color}`
 
@@ -74,12 +75,20 @@ export function StyleColorPicker({
             <div className="flex flex-wrap gap-1.5">
               {colors.map((c) => {
                 const key = targetKey(g.id, c.name)
+                const sample =
+                  usable.find((m) => m.garment === g.id && modelColor(m) === c.name && m.side === "front") ??
+                  usable.find((m) => m.garment === g.id && modelColor(m) === c.name)
+                const thumb = fileUrl(sample?.image ?? null)
                 return (
                   <label
                     key={key}
                     title={`${g.name} · ${c.name}`}
                     className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs has-[:checked]:border-primary has-[:checked]:bg-primary/10"
                   >
+                    {thumb && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={thumb} alt="" loading="lazy" className="size-9 rounded object-cover" />
+                    )}
                     <input
                       type="checkbox"
                       className="sr-only"

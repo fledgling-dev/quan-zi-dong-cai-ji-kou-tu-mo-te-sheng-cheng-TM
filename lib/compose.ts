@@ -3,7 +3,7 @@ import { z } from "zod"
 import sharp from "./sharp-lazy"
 import { explainAiError, imageModel, textModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Side, type Tone } from "./db"
-import { readFileRel, saveFile } from "./files"
+import { hashBuffer, readFileRel, saveFile } from "./files"
 import { colorOf, garmentOf, modelColor } from "./garments"
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
@@ -214,7 +214,7 @@ export async function generateBlankModel(
     .run(tone, side, g.id, color.name, side === "front" ? (g.px ?? 0.5) : 0.5, spot.py, spot.pw, now())
   const id = Number(info.lastInsertRowid)
   const rel = await saveFile("blank", id, buffer, "jpg")
-  db().prepare("UPDATE blank_models SET image = ? WHERE id = ?").run(rel, id)
+  db().prepare("UPDATE blank_models SET image = ?, hash = ? WHERE id = ?").run(rel, hashBuffer(buffer), id)
   return db().prepare("SELECT * FROM blank_models WHERE id = ?").get(id) as BlankModel
 }
 
