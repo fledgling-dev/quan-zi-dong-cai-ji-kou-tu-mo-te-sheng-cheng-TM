@@ -74,7 +74,7 @@ function EngineBanner({ cfg }: { cfg: Config }) {
     <p role="status" className="rounded-lg border border-border bg-secondary/60 px-4 py-3 text-sm text-muted-foreground">
       引擎在线 · 当前模型 {e.model}
       {light && e.upgrade === "downloading" && "（轻量版，正在后台下载完整 U2-Net，约 170MB，完成后自动切换）"}
-      {light && e.upgrade === "failed" && `（轻量版；完整模型下载失败：${e.upgradeError}。可在下方填写代理后重试）`}
+      {light && e.upgrade === "failed" && `（轻量版；完整模型下载失败：${e.upgradeError}。模型下载走本机网络，可稍后重试）`}
       {light && (!e.upgrade || e.upgrade === "idle") && "（轻量版，精度略低）"}
       {!light && "（完整版）"} · Google AI {cfg.hasGoogleKey ? `已开通（…${cfg.googleKeyTail}）` : "未填 Key，仅本地抠图"}
     </p>
@@ -313,7 +313,7 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
               <Field label={cfg.hasGoogleKey ? `Google API Key（已保存 …${cfg.googleKeyTail}，重新填写会覆盖）` : "Google API Key（AIza 开头，到 aistudio.google.com 免费申请）"}>
                 <input className={inputCls} type="password" autoComplete="off" value={googleKey} onChange={(e) => setGoogleKey(e.target.value)} placeholder="AIza…" />
               </Field>
-              <Field label="访问 Google / 下载模型的代理（可选，例如 http://127.0.0.1:7890）">
+              <Field label="访问 Google AI 的代理（可选，例如 http://127.0.0.1:7890；只有谷歌模型走它，其他功能一律走本机网络）">
                 <input className={inputCls} value={proxy ?? cfg.proxy} onChange={(e) => setProxy(e.target.value)} placeholder="不用代理就留空" />
               </Field>
               {!cfg.builtin && (

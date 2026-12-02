@@ -1,20 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { call } from "./api"
-
-const SITES = [
-  ["us", "Temu 美国"],
-  ["uk", "Temu 英国"],
-  ["de", "Temu 德国"],
-  ["fr", "Temu 法国"],
-  ["it", "Temu 意大利"],
-  ["es", "Temu 西班牙"],
-  ["jp", "Temu 日本"],
-  ["amazon", "亚马逊"],
-  ["other", "其他"],
-]
 
 function toBase64(file: File) {
   return new Promise<string>((resolve, reject) => {
@@ -25,83 +13,105 @@ function toBase64(file: File) {
   })
 }
 
+type Job = { imageUrl: string } | { file: File }
+
+// 同时跑几个，避免一次选几百张时把本机卡死。
+const CONCURRENCY = 3
+
 export function AddProduct({ onAdded }: { onAdded: () => void }) {
-  const [title, setTitle] = useState("")
-  const [imageUrl, setImageUrl] = useState("")
-  const [site, setSite] = useState("us")
-  const [file, setFile] = useState<File | null>(null)
+  const [urlText, setUrlText] = useState("")
+  const [files, setFiles] = useState<File[]>([])
   const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+
+  const urls = urlText
+    .split(/[\s,，]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s))
+  const total = urls.length + files.length
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
+    if (!total) return
     setBusy(true)
     setError(null)
-    try {
-      await call("/api/products", "POST", {
-        site,
-        title,
-        imageUrl: file ? undefined : imageUrl,
-        imageBase64: file ? await toBase64(file) : undefined,
-      })
-      setTitle("")
-      setImageUrl("")
-      setFile(null)
-      onAdded()
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "添加失败")
-    } finally {
-      setBusy(false)
+    const jobs: Job[] = [...urls.map((imageUrl) => ({ imageUrl })), ...files.map((file) => ({ file }))]
+    let done = 0
+    let added = 0
+    let duplicated = 0
+    const failures: string[] = []
+    const queue = [...jobs]
+    const worker = async () => {
+      for (let job = queue.shift(); job; job = queue.shift()) {
+        try {
+          const res = await call<{ created?: boolean }>("/api/products", "POST", {
+            imageUrl: "imageUrl" in job ? job.imageUrl : undefined,
+            imageBase64: "file" in job ? await toBase64(job.file) : undefined,
+          })
+          if (res?.created === false) duplicated++
+          else added++
+        } catch (err) {
+          const name = "file" in job ? job.file.name : job.imageUrl
+          failures.push(`${name}：${err instanceof Error ? err.message : "添加失败"}`)
+        }
+        done++
+        setProgress(`正在添加 ${done}/${jobs.length}…`)
+      }
     }
+    setProgress(`正在添加 0/${jobs.length}…`)
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, jobs.length) }, worker))
+    setBusy(false)
+    setProgress(`已添加 ${added} 个${duplicated ? `，${duplicated} 个已在库里（重复已跳过）` : ""}${failures.length ? `，${failures.length} 个失败` : ""}`)
+    if (failures.length) setError(failures.slice(0, 5).join("\n") + (failures.length > 5 ? `\n…另外 ${failures.length - 5} 个` : ""))
+    if (added) {
+      setUrlText("")
+      setFiles([])
+      if (fileInput.current) fileInput.current.value = ""
+    }
+    onAdded()
   }
 
   const field =
-    "h-9 rounded-md border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    "rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
       <h2 className="text-sm font-semibold">手动添加商品</h2>
-      <div className="grid gap-3 md:grid-cols-[1fr_1fr_160px_auto]">
-        <input
-          required
-          aria-label="原标题"
-          placeholder="原标题"
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          className={field}
+      <div className="flex flex-col gap-3 md:flex-row md:items-start">
+        <textarea
+          aria-label="主图链接"
+          placeholder="主图链接，可一次粘贴多个（每行一个）；或右侧选择文件"
+          value={urlText}
+          onChange={(e) => setUrlText(e.target.value)}
+          disabled={busy}
+          rows={2}
+          className={`${field} min-w-0 flex-1 resize-y`}
         />
-        <div className="flex gap-2">
+        <label className="flex h-9 shrink-0 cursor-pointer items-center rounded-md border border-input px-3 text-sm hover:bg-accent">
+          {files.length ? `已选 ${files.length} 张图片` : "选择文件（可多选）"}
           <input
-            aria-label="主图链接"
-            placeholder="主图链接（或右侧选择文件）"
-            value={imageUrl}
-            onChange={(e) => setImageUrl(e.target.value)}
-            disabled={!!file}
-            className={`${field} min-w-0 flex-1`}
+            ref={fileInput}
+            type="file"
+            accept="image/*"
+            multiple
+            disabled={busy}
+            className="sr-only"
+            onChange={(e) => setFiles(Array.from(e.target.files ?? []))}
           />
-          <label className="flex h-9 cursor-pointer items-center rounded-md border border-input px-3 text-sm hover:bg-accent">
-            {file ? "已选图片" : "选择文件"}
-            <input
-              type="file"
-              accept="image/*"
-              className="sr-only"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </label>
-        </div>
-        <select aria-label="来源站点" value={site} onChange={(e) => setSite(e.target.value)} className={field}>
-          {SITES.map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
-        <Button type="submit" disabled={busy || !title || (!file && !imageUrl)}>
-          {busy ? "添加中…" : "添加"}
+        </label>
+        <Button type="submit" disabled={busy || total === 0} className="shrink-0">
+          {busy ? "添加中…" : total > 1 ? `批量添加（${total}）` : "添加"}
         </Button>
       </div>
+      {progress && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {progress}
+        </p>
+      )}
       {error && (
-        <p role="alert" className="text-xs text-red-700">
+        <p role="alert" className="whitespace-pre-line break-all text-xs text-red-700">
           {error}
         </p>
       )}

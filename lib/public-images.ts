@@ -18,15 +18,55 @@ function cached(hash: string) {
   return (db().prepare("SELECT url FROM public_urls WHERE hash = ?").get(hash) as { url: string } | undefined)?.url
 }
 
+const CAUSE_HINTS: Record<string, string> = {
+  ENOTFOUND: "域名解析失败，检查网络/DNS",
+  EAI_AGAIN: "域名解析失败，检查网络/DNS",
+  ECONNREFUSED: "连接被拒绝，可能被代理或防火墙拦截",
+  ECONNRESET: "连接被中断，网络不稳定或被防火墙/杀毒软件拦截",
+  ETIMEDOUT: "连接超时，检查网络或代理",
+  UND_ERR_CONNECT_TIMEOUT: "连接超时，检查网络或代理",
+  CERT_HAS_EXPIRED: "证书错误，检查电脑时间是否正确",
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: "证书校验失败，杀毒软件或代理可能在拦截 HTTPS",
+  SELF_SIGNED_CERT_IN_CHAIN: "证书校验失败，杀毒软件或代理可能在拦截 HTTPS",
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY: "证书校验失败，杀毒软件或代理可能在拦截 HTTPS",
+}
+
+// Node 的 fetch 失败时只会说 "fetch failed"，真正原因藏在 cause 里，这里把它翻出来给用户看。
+export function describeNetworkError(e: unknown): string {
+  if (!(e instanceof Error)) return "网络错误"
+  const cause = (e as Error & { cause?: { code?: string; message?: string } }).cause
+  if (!cause) return e.message
+  const code = cause.code ?? ""
+  const hint = CAUSE_HINTS[code]
+  return `${e.message}（${[code, hint ?? cause.message].filter(Boolean).join("：")}）`
+}
+
+// 网络类错误才重试；图床明确拒绝（令牌错、空间满）重试没有意义。
+async function withRetry<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
+  let last: unknown
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await run()
+    } catch (e) {
+      last = e
+      if (!(e instanceof Error) || !(e as Error & { cause?: unknown }).cause) break
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)))
+    }
+  }
+  throw new Error(describeNetworkError(last))
+}
+
 // Superbed（聚合图床）简易上传：multipart 里放 token 和 file，返回 { err: 0, url }。
 export async function uploadToSuperbed(buf: Buffer, ext: string, token: string): Promise<string> {
-  const form = new FormData()
-  form.append("token", token)
-  form.append("file", new Blob([new Uint8Array(buf)], { type: TYPES[ext] || "image/jpeg" }), `pod-${Date.now()}.${ext}`)
-  const res = await fetch(SUPERBED_UPLOAD, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) })
-  const data = (await res.json().catch(() => ({}))) as { err?: number; url?: string; msg?: string; error?: string }
-  if (res.ok && data.err === 0 && data.url) return data.url
-  throw new Error(data.msg || data.error || `图床返回 ${res.status}`)
+  return withRetry(async () => {
+    const form = new FormData()
+    form.append("token", token)
+    form.append("file", new Blob([new Uint8Array(buf)], { type: TYPES[ext] || "image/jpeg" }), `pod-${Date.now()}.${ext}`)
+    const res = await fetch(SUPERBED_UPLOAD, { method: "POST", body: form, signal: AbortSignal.timeout(60_000) })
+    const data = (await res.json().catch(() => ({}))) as { err?: number; url?: string; msg?: string; error?: string }
+    if (res.ok && data.err === 0 && data.url) return data.url
+    throw new Error(data.msg || data.error || `图床返回 ${res.status}`)
+  })
 }
 
 async function uploadOne(buf: Buffer, ext: string): Promise<string> {
@@ -101,6 +141,8 @@ export async function superbedUsage(token = superbedToken()): Promise<SuperbedUs
   const res = await fetch("https://api.superbed.cn/api/v1/users/me", {
     headers: { "x-api-key": token },
     signal: AbortSignal.timeout(10_000),
+  }).catch((e) => {
+    throw new Error(describeNetworkError(e))
   })
   if (!res.ok) throw new Error(res.status === 401 ? "令牌无效或已过期" : `图床返回 ${res.status}`)
   const u = (await res.json()) as { plan?: string; plan_expires_at?: string | null; storage_used?: number; storage_limit?: number | null }

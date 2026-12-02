@@ -25,6 +25,10 @@ from pod_extract.google_ai import DEFAULT_MODEL, GoogleAI
 from pod_extract.output import OutputOptions
 from pod_extract.processor import MODEL_DIR, JobOptions, Processor, download_model, find_model
 
+# 只有 Google AI 允许走代理（GoogleAI 内部显式传 proxies），其余请求（领任务、传图、下模型）一律走本机网络
+os.environ["NO_PROXY"] = "*"
+os.environ["no_proxy"] = "*"
+
 try:  # Windows 控制台默认 GBK，打印中文日志时避免编码报错
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     sys.stderr.reconfigure(encoding="utf-8", errors="replace")
@@ -159,7 +163,7 @@ class Engine:
         def run():
             self.upgrade_state = "downloading"
             try:
-                download_model(proxy or self.args.proxy)
+                download_model()
                 with self.lock:
                     self.processor.reload_model()
                 self.upgrade_state = "done"

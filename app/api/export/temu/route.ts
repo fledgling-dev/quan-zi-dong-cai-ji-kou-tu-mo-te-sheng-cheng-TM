@@ -115,6 +115,14 @@ export async function POST(req: Request) {
     const rels = listings.flatMap((l) => l.variants.map((v) => v.rel))
     const { urls, failed } = await publishImages(rels)
     uploadFailed = failed.size
+    // 表格里混进本机地址，妙手读不到、整张表等于作废：宁可不导出，让用户先把上传问题解决。
+    if (failed.size) {
+      const reason = [...failed.values()][0]
+      return NextResponse.json(
+        { error: `${failed.size} 张图片没能上传到图床，已取消导出（避免表格里出现本机链接）。原因：${reason}。请到「分机与安装」页点「测试上传」检查网络和令牌，处理好后重新导出` },
+        { status: 502 },
+      )
+    }
     const base = options.prefix.replace(/\/+$/, "")
     urlOf = (rel) => urls.get(rel) ?? `${base}/api/files/${rel.split("/").map(encodeURIComponent).join("/")}`
   }
