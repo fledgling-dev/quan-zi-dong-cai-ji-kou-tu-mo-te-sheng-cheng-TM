@@ -48,7 +48,7 @@ export const fetcher = (url: string) => fetch(url).then((r) => r.json())
 
 export const fileUrl = (rel: string | null) => (rel ? `/api/files/${rel}` : null)
 
-export async function call(url: string, method: string, body?: unknown): Promise<void> {
+export async function call<T = Record<string, unknown>>(url: string, method: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     headers: body ? { "content-type": "application/json" } : undefined,
@@ -56,4 +56,5 @@ export async function call(url: string, method: string, body?: unknown): Promise
   })
   const data = await res.json().catch(() => ({}))
   if (!res.ok) throw new Error(data.error || `请求失败 ${res.status}`)
+  return data as T
 }

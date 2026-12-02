@@ -101,7 +101,7 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
       setMessage(
         `已导出 ${exported} 个商品 / ${listings} 个款式${skipped ? `，${skipped} 个款式没有对应颜色的模特图已跳过` : ""}` +
           `${failedGen ? `，${failedGen} 张模特图生成失败` : ""}` +
-          `${publicUrls ? (uploadFailed ? `；${uploadFailed} 张图片没能传到公网，那几行仍是本机地址` : "；图片已传到公网，妙手可直接读取") : ""}` +
+          `${publicUrls ? (uploadFailed ? `；${uploadFailed} 张图片没能传到公网` : "；表格里的图片都是图床链接，妙手可直接读取") : ""}` +
           `${localUrls ? "；注意：还没填图床令牌，表格里的图片是本机地址，妙手读不到。请到「分机与安装」页填入聚合图床令牌后重新导出" : ""}`,
       )
     } catch (e) {
