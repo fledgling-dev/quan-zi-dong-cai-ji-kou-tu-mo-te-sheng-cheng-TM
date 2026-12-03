@@ -230,6 +230,19 @@ function open(): DatabaseSync {
     );
     CREATE INDEX IF NOT EXISTS idx_products_status ON products (cut_status, id);
     CREATE INDEX IF NOT EXISTS idx_inbox_created ON inbox (id);
+    -- 图片搜同款用的「记忆指纹」：每个商品的印花和原主图各存一份粗指纹（16x16）和细指纹（32x32），
+    -- *_src 记录算指纹时用的图片路径，路径变了（重新抠图）就会自动重算。
+    CREATE TABLE IF NOT EXISTS print_fp (
+      product_id INTEGER PRIMARY KEY,
+      ink_src TEXT,
+      ink_ratio REAL,
+      ink_coarse BLOB,
+      ink_fine BLOB,
+      photo_src TEXT,
+      photo_ratio REAL,
+      photo_coarse BLOB,
+      photo_fine BLOB
+    );
   `)
   return db
 }
