@@ -35,6 +35,15 @@ async function init() {
     data BYTEA NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
   )`)
+  // 各台电脑推上来的商品（图片是图床链接，标题等文字在 data 里），rev 递增，拉取时按它增量取
+  await p.query("CREATE SEQUENCE IF NOT EXISTS shared_products_rev")
+  await p.query(`CREATE TABLE IF NOT EXISTS shared_products (
+    key TEXT PRIMARY KEY,
+    rev BIGINT NOT NULL DEFAULT nextval('shared_products_rev'),
+    data JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`)
+  await p.query("CREATE INDEX IF NOT EXISTS shared_products_rev_idx ON shared_products (rev)")
   await p.query(`CREATE TABLE IF NOT EXISTS app_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
