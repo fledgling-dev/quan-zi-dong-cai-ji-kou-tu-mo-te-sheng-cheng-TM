@@ -144,14 +144,11 @@ async function verifyOnline(key) {
 }
 
 async function verifyAt(server, key) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 15000)
   try {
-    const res = await net.fetch(server + '/api/license/verify', {
+    const res = await fetchPreferVpn(server + '/api/license/verify', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ key: String(key ?? '').trim(), machineId: machineId(), version: collector.version }),
-      signal: controller.signal,
     })
     const data = await res.json().catch(() => ({}))
     if (data.ok) {
@@ -161,9 +158,8 @@ async function verifyAt(server, key) {
     if (res.status === 403 || res.status === 400) return { ok: false, reason: data.reason || 'invalid' }
     return { ok: false, offline: true, detail: `服务器返回 HTTP ${res.status}${data.error ? '：' + data.error : ''}` }
   } catch (err) {
-    return { ok: false, offline: true, detail: describeFailure(err) }
-  } finally {
-    clearTimeout(timer)
+    const direct = describeFailure(err)
+    return { ok: false, offline: true, detail: err && err.vpnDetail ? `${err.vpnDetail}；直连 → ${direct}` : direct }
   }
 }
 
@@ -310,9 +306,58 @@ async function findProxy() {
 }
 
 let proxyPromise = null
+// 没检测到时不缓存结果：用户可能是启动软件之后才打开的 VPN，下次登录要能重新检测。
 function detectProxy() {
-  if (!proxyPromise) proxyPromise = findProxy().catch(() => '')
+  if (!proxyPromise) {
+    proxyPromise = findProxy()
+      .catch(() => '')
+      .then((found) => {
+        if (!found) proxyPromise = null
+        return found
+      })
+  }
   return proxyPromise
+}
+
+// 登录验证、脚本更新、版本检查：先走检测到的 VPN/代理，走不通再直连。每一次尝试各有独立的超时。
+let vpnSession = null
+let vpnSessionProxy = ''
+
+async function vpnSessionFor(proxy) {
+  if (!vpnSession) vpnSession = session.fromPartition('vpn-requests')
+  if (vpnSessionProxy !== proxy) {
+    await vpnSession.setProxy({ proxyRules: proxy })
+    vpnSessionProxy = proxy
+  }
+  return vpnSession
+}
+
+async function fetchPreferVpn(url, opts = {}, timeoutMs = 15000) {
+  const attempt = async (doFetch) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      return await doFetch({ ...opts, signal: controller.signal })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const proxy = await detectProxy().catch(() => '')
+  let vpnDetail = ''
+  if (proxy) {
+    try {
+      const ses = await vpnSessionFor(proxy)
+      return await attempt((o) => ses.fetch(url, o))
+    } catch (err) {
+      vpnDetail = `VPN（${proxy.replace(/^https?:\/\//, '')}）→ ${describeFailure(err)}`
+    }
+  }
+  try {
+    return await attempt((o) => net.fetch(url, o))
+  } catch (err) {
+    err.vpnDetail = vpnDetail || '没有检测到正在运行的 VPN，请先打开 VPN 再试'
+    throw err
+  }
 }
 
 // Chromium (the console window and the collector browser) would otherwise send everything through the system proxy.
@@ -656,7 +701,7 @@ function newerThan(a, b) {
 }
 
 async function fetchLatest() {
-  const res = await net.fetch(RELEASE_API, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'MT-Collector' } })
+  const res = await fetchPreferVpn(RELEASE_API, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'MT-Collector' } })
   if (!res.ok) throw new Error('HTTP ' + res.status)
   const rel = await res.json()
   const assets = Array.isArray(rel.assets) ? rel.assets : []
@@ -693,7 +738,7 @@ async function fetchLatestScript() {
   const sources = [SCRIPT_ASSET_URL, ...LICENSE_SERVERS.map((base) => base + '/collector.user.js')]
   for (const src of sources) {
     try {
-      const res = await net.fetch(src + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'MT-Collector' } })
+      const res = await fetchPreferVpn(src + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'MT-Collector' } })
       if (!res.ok) throw new Error('HTTP ' + res.status)
       const code = await res.text()
       const end = code.indexOf('// ==/UserScript==')
@@ -718,7 +763,7 @@ async function downloadInstaller(latest) {
   fs.mkdirSync(dir, { recursive: true })
   const file = path.join(dir, decodeURIComponent(path.basename(new URL(latest.url).pathname)))
   if (fs.existsSync(file)) return file
-  const res = await net.fetch(latest.url)
+  const res = await fetchPreferVpn(latest.url, {}, 60000)
   if (!res.ok || !res.body) throw new Error('HTTP ' + res.status)
   const total = Number(res.headers.get('content-length')) || 0
   const part = file + '.part'
