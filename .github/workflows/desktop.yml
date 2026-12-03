@@ -57,14 +57,17 @@ jobs:
         env:
           LICENSE_SERVER: ${{ vars.LICENSE_SERVER || 'https://quan-zi-dong-cai-ji-kou-tu-mo-te-sh.vercel.app' }}
 
+      # Best-effort copy only: the Release below is the real download channel. When the repo's artifact storage quota
+      # is full this upload fails, and that must not block publishing the installers.
       - name: Keep the built installers as a workflow artifact
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: MT-Collector-windows
           path: |
             desktop/dist/*.exe
             desktop/src/generated/collector.user.js
-          retention-days: 30
+          retention-days: 1
 
       - name: Warn when auto-update publishing is not configured
         if: ${{ env.RELEASE_TOKEN == '' }}

@@ -95,13 +95,52 @@ const REASONS = {
   bad_request: '请求无效',
 }
 
+// 用户手动填的授权服务器地址排在最前面；默认的 vercel.app 域名在部分网络下打不开，换成自己的域名就能解决。
+function customServer() {
+  const url = String(readJson(settingsFile()).licenseServer || '').trim().replace(/\/+$/, '')
+  return /^https?:\/\/[^\s]+$/i.test(url) ? url : ''
+}
+
+function serverList() {
+  return [...new Set([customServer(), ...LICENSE_SERVERS].filter(Boolean))]
+}
+
+const NET_HINTS = {
+  ENOTFOUND: '域名解析失败，当前网络无法解析授权服务器域名',
+  EAI_AGAIN: '域名解析失败，当前网络无法解析授权服务器域名',
+  ECONNREFUSED: '连接被拒绝，可能被防火墙或代理拦截',
+  ECONNRESET: '连接被中断，可能被防火墙、杀毒软件或网络拦截',
+  ETIMEDOUT: '连接超时',
+  UND_ERR_CONNECT_TIMEOUT: '连接超时',
+  CERT_HAS_EXPIRED: '证书错误，请检查电脑时间是否正确',
+  ERR_CERT_DATE_INVALID: '证书错误，请检查电脑时间是否正确',
+  ERR_NAME_NOT_RESOLVED: '域名解析失败，当前网络无法解析授权服务器域名',
+  ERR_CONNECTION_TIMED_OUT: '连接超时',
+  ERR_CONNECTION_RESET: '连接被中断，可能被防火墙、杀毒软件或网络拦截',
+  ERR_CONNECTION_CLOSED: '连接被关闭，可能被防火墙或网络拦截',
+  ERR_CONNECTION_REFUSED: '连接被拒绝，可能被防火墙或代理拦截',
+  ERR_PROXY_CONNECTION_FAILED: '代理连接失败，请检查系统代理设置',
+  ERR_TUNNEL_CONNECTION_FAILED: '代理连接失败，请检查系统代理设置',
+  ERR_INTERNET_DISCONNECTED: '电脑没有联网',
+  ERR_CERT_AUTHORITY_INVALID: '证书校验失败，杀毒软件或代理可能在拦截 HTTPS',
+}
+
+function describeFailure(err) {
+  if (err && err.name === 'AbortError') return '请求超过 15 秒没有响应，当前网络可能访问不了该服务器'
+  const text = String((err && (err.cause?.code || err.code || err.message)) || '')
+  const code = Object.keys(NET_HINTS).find((k) => text.includes(k))
+  return code ? `${code}：${NET_HINTS[code]}` : text.slice(0, 120) || '未知网络错误'
+}
+
 async function verifyOnline(key) {
-  let last = { ok: false, offline: true }
-  for (const server of LICENSE_SERVERS) {
+  let last = { ok: false, offline: true, detail: '' }
+  const tried = []
+  for (const server of serverList()) {
     last = await verifyAt(server, key)
     if (!last.offline) return last
+    tried.push(`${server.replace(/^https?:\/\//, '')} → ${last.detail}`)
   }
-  return last
+  return { ...last, detail: tried.join('\n') }
 }
 
 async function verifyAt(server, key) {
@@ -120,9 +159,9 @@ async function verifyAt(server, key) {
       return { ok: true, holder: data.holder, expiresAt: data.expiresAt }
     }
     if (res.status === 403 || res.status === 400) return { ok: false, reason: data.reason || 'invalid' }
-    return { ok: false, offline: true }
-  } catch {
-    return { ok: false, offline: true }
+    return { ok: false, offline: true, detail: `服务器返回 HTTP ${res.status}${data.error ? '：' + data.error : ''}` }
+  } catch (err) {
+    return { ok: false, offline: true, detail: describeFailure(err) }
   } finally {
     clearTimeout(timer)
   }
@@ -485,7 +524,7 @@ async function startHostOnce() {
       // The host uploads export images to the public image service on the license server; it authenticates with the user's key.
       ...(activeKey ? { TM_LICENSE_KEY: activeKey } : {}),
       TM_MACHINE_ID: machineId(),
-      TM_LICENSE_SERVERS: LICENSE_SERVERS.join(','),
+      TM_LICENSE_SERVERS: serverList().join(','),
       ...(enginePort
         ? { POD_ENGINE_URL: 'http://127.0.0.1:' + enginePort, POD_ENGINE_LOG: path.join(app.getPath('userData'), 'engine.log') }
         : {}),
@@ -1204,7 +1243,7 @@ ipcMain.handle('ui:unlock', async (_e, key, remember) => {
       enterApp(clean)
       return { ok: true, holder: r.holder }
     }
-    if (r.offline) return { ok: false, offline: true, message: '无法连接授权服务器，请检查网络后重试', left: MAX_ATTEMPTS - attempts }
+    if (r.offline) return { ok: false, offline: true, message: '无法连接授权服务器，请检查网络后重试', detail: r.detail, left: MAX_ATTEMPTS - attempts }
     attempts++
     const left = MAX_ATTEMPTS - attempts
     if (left <= 0) setTimeout(() => app.quit(), 1500)
@@ -1224,7 +1263,24 @@ ipcMain.handle('ui:auto-unlock', async () => {
     return { ok: true, holder: r.holder }
   }
   if (!r.offline) rememberKey('')
-  return { ok: false, offline: r.offline, message: r.offline ? '无法连接授权服务器，请检查网络' : REASONS[r.reason] || '已保存的密钥失效' }
+  return {
+    ok: false,
+    offline: r.offline,
+    detail: r.detail,
+    message: r.offline ? '无法连接授权服务器，请检查网络' : REASONS[r.reason] || '已保存的密钥失效',
+  }
+})
+
+ipcMain.handle('ui:license-server', () => ({ custom: customServer(), servers: serverList() }))
+
+ipcMain.handle('ui:license-server-set', (_e, url) => {
+  const clean = String(url ?? '').trim().replace(/\/+$/, '')
+  if (clean && !/^https?:\/\/[^\s]+$/i.test(clean)) return { ok: false, message: '地址要以 http:// 或 https:// 开头' }
+  const settings = readJson(settingsFile())
+  if (clean) settings.licenseServer = clean
+  else delete settings.licenseServer
+  fs.writeFileSync(settingsFile(), JSON.stringify(settings))
+  return { ok: true, custom: clean }
 })
 
 ipcMain.on('ui:platforms', (e) => {

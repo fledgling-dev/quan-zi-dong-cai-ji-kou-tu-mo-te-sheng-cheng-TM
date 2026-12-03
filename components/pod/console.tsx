@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { GARMENTS } from "@/lib/garments"
@@ -60,15 +60,38 @@ export function Console() {
   const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
 
-  async function searchByImage(file: File) {
+  const { data: fpStatus, mutate: refreshFp } = useSWR<{ total: number; pending: number }>(
+    "/api/products/similar/index",
+    fetcher,
+    { refreshInterval: (d) => (d && d.pending > 0 ? 4000 : 30000) },
+  )
+  const indexing = useRef(false)
+  useEffect(() => {
+    if (!fpStatus || fpStatus.pending === 0 || indexing.current) return
+    indexing.current = true
+    fetch("/api/products/similar/index", { method: "POST" })
+      .catch(() => null)
+      .finally(() => {
+        indexing.current = false
+        refreshFp()
+      })
+  }, [fpStatus, refreshFp])
+
+  async function searchByImage(files: File[]) {
     setSearchingImage(true)
     try {
       const form = new FormData()
-      form.append("file", file)
+      for (const f of files) form.append("file", f)
       const res = await fetch("/api/products/similar", { method: "POST", body: form })
       const json = await res.json().catch(() => null)
       if (!res.ok) throw new Error(json?.error ?? "搜索失败")
-      setSimilar({ name: file.name, preview: URL.createObjectURL(file), hits: json.hits })
+      const failed = (json.perFile as { name: string; error?: string }[]).filter((f) => f.error)
+      if (failed.length) alert(`有 ${failed.length} 张图没识别出印花：${failed.map((f) => f.name).join("、")}`)
+      setSimilar({
+        name: files.length > 1 ? `${files[0].name} 等 ${files.length} 张` : files[0].name,
+        preview: URL.createObjectURL(files[0]),
+        hits: json.hits,
+      })
       setSelected(new Set())
       setPage(1)
     } catch (err) {
@@ -311,17 +334,23 @@ export function Console() {
               ref={imageInput}
               type="file"
               accept="image/*"
+              multiple
               className="sr-only"
               aria-label="上传图片搜同款印花"
               onChange={(e) => {
-                const file = e.target.files?.[0]
+                const files = Array.from(e.target.files ?? [])
                 e.target.value = ""
-                if (file) searchByImage(file)
+                if (files.length) searchByImage(files)
               }}
             />
             <Button size="sm" variant="outline" disabled={searchingImage} onClick={() => imageInput.current?.click()}>
-              {searchingImage ? "搜索中…" : "导入图片搜同款印花"}
+              {searchingImage ? "搜索中…" : "导入图片搜同款印花（可多选）"}
             </Button>
+            {fpStatus && fpStatus.pending > 0 && (
+              <span className="text-xs text-muted-foreground">
+                正在给新商品建搜索指纹，还剩 {fpStatus.pending} 个，建好后才搜得到
+              </span>
+            )}
             <span className="text-muted-foreground">符合条件 {total} 个</span>
           </div>
 

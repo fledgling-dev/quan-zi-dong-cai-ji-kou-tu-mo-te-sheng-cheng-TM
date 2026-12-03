@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 contextBridge.exposeInMainWorld('desktop', {
   unlock: (key, remember) => ipcRenderer.invoke('ui:unlock', key, Boolean(remember)),
   autoUnlock: () => ipcRenderer.invoke('ui:auto-unlock'),
+  licenseServer: () => ipcRenderer.invoke('ui:license-server'),
+  setLicenseServer: (url) => ipcRenderer.invoke('ui:license-server-set', url),
   platforms: () => ipcRenderer.sendSync('ui:platforms'),
   open: (url, autoAct) => ipcRenderer.invoke('ui:open', url, autoAct),
   loadExtension: () => ipcRenderer.invoke('ui:extension'),

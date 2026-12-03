@@ -18,6 +18,14 @@
         <button type="submit" id="submit">进入</button>
       </form>
       <p id="msg" class="msg" role="alert" aria-live="polite"></p>
+      <pre id="detail" class="detail" hidden></pre>
+      <details class="server" id="server">
+        <summary>连不上？设置授权服务器地址</summary>
+        <p class="dim small">默认的 vercel.app 域名在部分网络下打不开。管理员给了你新的服务器地址，填在这里再点保存。留空则用默认地址。</p>
+        <label for="serverUrl" class="sr-only">授权服务器地址</label>
+        <input id="serverUrl" type="text" placeholder="https://你的域名" spellcheck="false" />
+        <button type="button" id="saveServer" class="ghost">保存地址并重试</button>
+      </details>
     </main>
     <script src="lock.js"></script>
   </body>

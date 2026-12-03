@@ -43,6 +43,14 @@ button.ghost, .chips button { background: var(--panel); border-color: var(--line
 .msg { min-height: 21px; }
 .msg.err { color: var(--red); }
 .msg.ok { color: var(--green); }
+.detail { width: 100%; margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--panel); border: 1px solid var(--line); color: var(--dim); font: 12px/1.5 Consolas, monospace; text-align: left; white-space: pre-wrap; word-break: break-all; }
+.detail[hidden] { display: none; }
+.server { width: 100%; text-align: left; font-size: 13px; color: var(--dim); }
+.server summary { cursor: pointer; text-align: center; }
+.server[open] { display: flex; flex-direction: column; gap: 8px; }
+.server[open] summary { margin-bottom: 4px; }
+.server .small { font-size: 12px; }
+.lock-card .server input { text-align: left; letter-spacing: normal; font-size: 13px; }
 
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding: 24px 28px 16px; border-bottom: 1px solid var(--line); }
 .top > div { display: flex; flex-direction: column; gap: 6px; max-width: 640px; }
