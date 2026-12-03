@@ -31,17 +31,22 @@ async function ingestPrint(
     )
     .run(site, lang, sourceUrl, title, input.device ?? null, ts, ts)
   const id = Number(info.lastInsertRowid)
-  const rel = await saveFile("print", id, image.buf, extFromType(image.type, input.imageUrl))
-  updateProduct(id, {
-    print_image: rel,
-    print_tone: await detectTone(image.buf),
-    image_hash: hash,
-    cut_status: "done",
-    cut_error: null,
-    cut_by: "导入",
-    qualified: 0,
-    pipeline_error: null,
-  })
+  try {
+    const rel = await saveFile("print", id, image.buf, extFromType(image.type, input.imageUrl))
+    updateProduct(id, {
+      print_image: rel,
+      print_tone: await detectTone(image.buf),
+      image_hash: hash,
+      cut_status: "done",
+      cut_error: null,
+      cut_by: "导入",
+      qualified: 0,
+      pipeline_error: null,
+    })
+  } catch (e) {
+    db().prepare("DELETE FROM products WHERE id = ?").run(id)
+    throw e
+  }
   queueAfterCut(id)
   return { id, created: true }
 }
@@ -147,16 +152,22 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
     created = true
   }
 
-  const rel = await saveFile("orig", id, image.buf, extFromType(image.type, input.imageUrl))
-  updateProduct(id, {
-    original_image: rel,
-    image_hash: hash,
-    qualified: 0,
-    original_title: title || undefined,
-    site,
-    lang,
-    ...(created ? {} : { cut_status: "pending", cut_error: null }),
-  })
+  try {
+    const rel = await saveFile("orig", id, image.buf, extFromType(image.type, input.imageUrl))
+    updateProduct(id, {
+      original_image: rel,
+      image_hash: hash,
+      qualified: 0,
+      ...(title ? { original_title: title } : {}),
+      site,
+      lang,
+      ...(created ? {} : { cut_status: "pending", cut_error: null }),
+    })
+  } catch (e) {
+    // 新建的商品图片没写成功，不能留一条没有图的空商品。
+    if (created) db().prepare("DELETE FROM products WHERE id = ?").run(id)
+    throw e
+  }
   kickAuto()
   return { id, created }
 }

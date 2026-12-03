@@ -1,6 +1,6 @@
-import { db, getProduct, getSettings, updateProduct, type BlankModel, type Side, type Tone } from "./db"
+import { db, getProduct, getSettings, now, updateProduct, type BlankModel, type Side, type Tone } from "./db"
 import { composeDualOnModels, composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
-import { readFileRel, removeFileRel, saveFile } from "./files"
+import { hashBuffer, readFileRel, removeFileRel, saveFile } from "./files"
 import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
 import { aiPrint, type PrintAiMode } from "./print-ai"
 import { generateTitle } from "./titles"
@@ -203,6 +203,49 @@ export async function runPrintAi(id: number, mode: PrintAiMode, opts: { lang?: s
   dropUnused(id, [p.print_image])
   if (mode === "remix") await runTitle(id, opts.lang)
   await runModel(id, { modelId: p.model_id })
+}
+
+// AI 二创：按（可选的）二创要求重绘一个新印花，单独建成一个新商品，原商品和它的印花保持不变。
+export async function createRemixProduct(id: number, opts: { instruction?: string } = {}): Promise<number> {
+  const p = getProduct(id)
+  if (!p?.print_image) throw new Error("还没有抠出的印花")
+  const tone = p.print_tone ?? (await runTone(id))
+  const png = await aiPrint({
+    mode: "remix",
+    tone,
+    print: await readFileRel(p.print_image),
+    original: p.original_image ? await readFileRel(p.original_image) : null,
+    instruction: opts.instruction,
+  })
+
+  const ts = now()
+  const info = db()
+    .prepare(
+      `INSERT INTO products (site, lang, source_url, original_title, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(p.site, p.lang, null, p.original_title ?? "", "AI 二创", ts, ts)
+  const newId = Number(info.lastInsertRowid)
+  try {
+    const rel = await saveFile("print", newId, png, "png")
+    updateProduct(newId, {
+      print_image: rel,
+      print_tone: await detectTone(png),
+      image_hash: hashBuffer(png),
+      cut_status: "done",
+      cut_error: null,
+      cut_by: "AI 二创",
+      target_models: p.target_models ?? undefined,
+      model_id: p.model_id ?? undefined,
+      qualified: 0,
+      pipeline_error: null,
+    })
+  } catch (e) {
+    db().prepare("DELETE FROM products WHERE id = ?").run(newId)
+    throw e
+  }
+  await runAfterCut(newId)
+  return newId
 }
 
 export async function runTitle(id: number, langOverride?: string) {
