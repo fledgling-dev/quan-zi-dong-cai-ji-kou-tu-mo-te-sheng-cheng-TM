@@ -11,8 +11,13 @@ export async function deleteProducts(scope: { ids?: number[]; status?: "failed" 
       .all(...scope.ids) as typeof rows
   } else if (scope.status === "failed") {
     rows = db()
-      .prepare("SELECT id, original_image, print_image, model_image FROM products WHERE cut_status = 'failed'")
-      .all() as typeof rows
+    .prepare(
+      // 抠图失败的，以及导入中途出错留下的空壳（原主图和印花都没有，且不是刚刚才建的）
+      `SELECT id, original_image, print_image, model_image FROM products
+       WHERE cut_status = 'failed'
+          OR (original_image IS NULL AND print_image IS NULL AND created_at < ?)`,
+    )
+    .all(new Date(Date.now() - 10 * 60 * 1000).toISOString()) as typeof rows
   } else if (scope.status === "all") {
     rows = db().prepare("SELECT id, original_image, print_image, model_image FROM products").all() as typeof rows
   } else {

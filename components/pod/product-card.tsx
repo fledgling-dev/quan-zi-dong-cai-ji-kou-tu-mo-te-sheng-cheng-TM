@@ -85,6 +85,9 @@ export function ProductCard({
   const [copied, setCopied] = useState(false)
   const [zoom, setZoom] = useState<number | null>(null)
   const [multiOpen, setMultiOpen] = useState(false)
+  const [remixOpen, setRemixOpen] = useState(false)
+  const [remixText, setRemixText] = useState("")
+  const [remixNote, setRemixNote] = useState<string | null>(null)
   const [multiIds, setMultiIds] = useState<string[]>(() => readTargets(p.target_models, models))
   const variants = parseVariants(p.model_images)
 
@@ -138,6 +141,27 @@ export function ProductCard({
       await call(`/api/products/${p.id}/run`, "POST", { step, ...extra })
     } catch (e) {
       setError(e instanceof Error ? e.message : "处理失败")
+    } finally {
+      setBusy(null)
+      onChange()
+    }
+  }
+
+  // 二创结果会单独建成一个新商品，当前这条不会被改动。
+  async function remixAsNew() {
+    setBusy("print-remix-new")
+    setError(null)
+    setRemixNote(null)
+    try {
+      const res = await call<{ id?: number }>(`/api/products/${p.id}/run`, "POST", {
+        step: "print-remix-new",
+        instruction: remixText.trim(),
+      })
+      setRemixNote(`已创建新商品 #${res?.id ?? ""}，在商品库最前面`)
+      setRemixText("")
+      setRemixOpen(false)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "二创失败")
     } finally {
       setBusy(null)
       onChange()
@@ -398,10 +422,11 @@ export function ProductCard({
           size="sm"
           variant="outline"
           disabled={!!busy || !p.print_image}
-          title="让谷歌图片模型以这个印花为灵感，重绘一个全新的版本"
-          onClick={() => run("print-remix", { lang: p.lang })}
+          title="让谷歌图片模型以这个印花为灵感重绘，结果单独建成一个新商品，不改动当前这条"
+          aria-expanded={remixOpen}
+          onClick={() => setRemixOpen((v) => !v)}
         >
-          {busy === "print-remix" ? "AI 二创中…" : "AI 二次创作"}
+          {busy === "print-remix-new" ? "AI 二创中…" : "AI 二次创作"}
         </Button>
         <Button
           size="sm"
@@ -429,6 +454,36 @@ export function ProductCard({
           删除
         </Button>
       </div>
+
+      {remixOpen && (
+        <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/40 p-3">
+          <label htmlFor={`remix-${p.id}`} className="text-xs font-medium">
+            二创要求（可不填，不填就按原印花风格自由重绘）
+          </label>
+          <textarea
+            id={`remix-${p.id}`}
+            value={remixText}
+            onChange={(e) => setRemixText(e.target.value)}
+            disabled={!!busy}
+            rows={2}
+            placeholder="例如：换成复古海报风，主色改成红蓝，文字改成 CHAMPION 88"
+            className="resize-y rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+          <div className="flex items-center gap-2">
+            <Button size="sm" disabled={!!busy} onClick={remixAsNew}>
+              {busy === "print-remix-new" ? "AI 二创中，请稍候…" : "生成为新商品"}
+            </Button>
+            <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => setRemixOpen(false)}>
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
+      {remixNote && (
+        <p role="status" className="text-xs text-muted-foreground">
+          {remixNote}
+        </p>
+      )}
     </article>
   )
 }

@@ -2,19 +2,30 @@ import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { getProduct, updateProduct } from "@/lib/db"
 import { qualifyProduct } from "@/lib/qualify"
-import { parseTargets, runModel, runModels, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
+import { createRemixProduct, parseTargets, runModel, runModels, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
 
 export const maxDuration = 300
 
-type Step = "tone" | "title" | "model" | "models" | "recut" | "all" | "print-repair" | "print-remix" | "qualify"
+type Step = "tone" | "title" | "model" | "models" | "recut" | "all" | "print-repair" | "print-remix" | "print-remix-new" | "qualify"
 
 export async function POST(req: Request, ctx: { params: Promise<{ id: string }> }) {
   const id = Number((await ctx.params).id)
   const p = getProduct(id)
   if (!p) return NextResponse.json({ error: "商品不存在" }, { status: 404 })
-  const body = (await req.json()) as { step: Step; lang?: string; modelId?: number | null; modelIds?: number[]; targets?: string[] }
+  const body = (await req.json()) as {
+    step: Step
+    lang?: string
+    modelId?: number | null
+    modelIds?: number[]
+    targets?: string[]
+    instruction?: string
+  }
 
   try {
+    if (body.step === "print-remix-new") {
+      const newId = await createRemixProduct(id, { instruction: body.instruction })
+      return NextResponse.json({ ok: true, id: newId })
+    }
     if (body.step === "qualify") {
       await qualifyProduct(id)
     } else if (body.step === "recut") {

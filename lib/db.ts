@@ -287,10 +287,11 @@ export function getProduct(id: number): Product | undefined {
 }
 
 export function updateProduct(id: number, fields: Partial<Omit<Product, "id" | "created_at">>) {
-  const keys = Object.keys(fields)
+  // undefined 表示「这一项不改」；SQLite 不能绑定 undefined，直接带进去会整条更新失败。
+  const keys = Object.keys(fields).filter((k) => (fields as Record<string, unknown>)[k] !== undefined)
   if (!keys.length) return
   const sets = keys.map((k) => `${k} = ?`).join(", ")
-  const values = Object.values(fields) as (string | number | null)[]
+  const values = keys.map((k) => (fields as Record<string, unknown>)[k]) as (string | number | null)[]
   db()
     .prepare(`UPDATE products SET ${sets}, updated_at = ? WHERE id = ?`)
     .run(...values, now(), id)

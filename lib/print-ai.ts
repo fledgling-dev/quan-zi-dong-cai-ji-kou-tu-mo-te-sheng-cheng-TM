@@ -6,7 +6,7 @@ import type { Tone } from "./db"
 
 export type PrintAiMode = "repair" | "remix"
 
-function prompt(mode: PrintAiMode, tone: Tone, hasOriginal: boolean): string {
+function prompt(mode: PrintAiMode, tone: Tone, hasOriginal: boolean, instruction?: string): string {
   const bg = tone === "black" ? "pure solid black (#000000)" : "pure solid white (#FFFFFF)"
   const refs = hasOriginal
     ? "Image 1 is the original product photo of a T-shirt that carries the print; image 2 is a rough, partly broken cutout of that print."
@@ -28,6 +28,7 @@ function prompt(mode: PrintAiMode, tone: Tone, hasOriginal: boolean): string {
     refs,
     "Create a fresh, original new artwork inspired by this print: keep the same theme, mood, colour palette and print style (for example halftone, line art, vintage or streetwear), but redraw it with its own composition and details so it is clearly a new design and not a copy.",
     "Any text in the artwork must be short, correctly spelled and cleanly drawn.",
+    ...(instruction ? [`Follow these extra requirements from the user (they take priority over the defaults above): ${instruction}`] : []),
     layout,
   ].join(" ")
 }
@@ -39,6 +40,7 @@ export async function aiPrint(opts: {
   tone: Tone
   print: Buffer
   original: Buffer | null
+  instruction?: string
 }): Promise<Buffer> {
   const png = async (b: Buffer, flatten: boolean) => {
     let s = sharp(b).resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true })
@@ -53,7 +55,7 @@ export async function aiPrint(opts: {
   try {
     result = await generateImage({
       model: imageModel(),
-      prompt: { text: prompt(opts.mode, opts.tone, Boolean(opts.original)), images },
+      prompt: { text: prompt(opts.mode, opts.tone, Boolean(opts.original), opts.instruction?.trim() || undefined), images },
       aspectRatio: "1:1",
     })
   } catch (e) {
