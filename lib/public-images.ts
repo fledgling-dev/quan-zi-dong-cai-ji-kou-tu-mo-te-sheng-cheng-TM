@@ -1,6 +1,21 @@
 import crypto from "node:crypto"
+import { ProxyAgent, fetch as undiciFetch } from "undici"
 import { db, getSetting } from "./db"
 import { readFileRel } from "./files"
+
+// 授权服务器（vercel.app）在部分网络下直连打不开：桌面版检测到 VPN 时先走它，走不通再直连。
+async function fetchLicenseServer(url: string, init: { method: string; headers: Record<string, string>; body: Uint8Array }) {
+  const proxy = (process.env.POD_SYSTEM_PROXY || "").trim()
+  if (proxy) {
+    try {
+      const res = await undiciFetch(url, { ...init, dispatcher: new ProxyAgent(proxy), signal: AbortSignal.timeout(45_000) })
+      return res as unknown as Response
+    } catch {
+      // VPN 通道不通，退回直连再试一次
+    }
+  }
+  return fetch(url, { ...init, signal: AbortSignal.timeout(45_000) })
+}
 
 const TYPES: Record<string, string> = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp" }
 const SUPERBED_UPLOAD = "https://api.superbed.cn/upload"
@@ -86,7 +101,7 @@ async function uploadOne(buf: Buffer, ext: string): Promise<string> {
   let lastError = "没有可用的服务器"
   for (const server of servers) {
     try {
-      const res = await fetch(`${server.replace(/\/+$/, "")}/api/public-images`, {
+      const res = await fetchLicenseServer(`${server.replace(/\/+$/, "")}/api/public-images`, {
         method: "POST",
         headers: {
           "content-type": TYPES[ext] || "image/jpeg",
@@ -94,7 +109,6 @@ async function uploadOne(buf: Buffer, ext: string): Promise<string> {
           "x-machine-id": process.env.TM_MACHINE_ID || "",
         },
         body: new Uint8Array(buf),
-        signal: AbortSignal.timeout(45_000),
       })
       const data = (await res.json().catch(() => ({}))) as { url?: string; error?: string }
       if (res.ok && data.url) {
