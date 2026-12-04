@@ -13,6 +13,7 @@ import { InboxPanel } from "./inbox-panel"
 import { MattingTool } from "./matting-tool"
 import { ModelsPanel } from "./models-panel"
 import { ProductCard } from "./product-card"
+import { ProductSync } from "./product-sync"
 import { SetupPanel } from "./setup-panel"
 import { SloganBgm } from "./slogan-bgm"
 import { TemuExport } from "./temu-export"
@@ -386,6 +387,8 @@ export function Console() {
               </Button>
             </div>
           )}
+
+          {unfiltered && <ProductSync onDone={() => mutate()} />}
 
           {products.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border py-20 text-center text-sm text-muted-foreground">

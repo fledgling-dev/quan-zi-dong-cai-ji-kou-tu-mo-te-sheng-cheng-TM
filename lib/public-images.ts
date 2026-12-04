@@ -4,7 +4,7 @@ import { db, getSetting } from "./db"
 import { readFileRel } from "./files"
 
 // 授权服务器（vercel.app）在部分网络下直连打不开：桌面版检测到 VPN 时先走它，走不通再直连。
-async function fetchLicenseServer(url: string, init: { method: string; headers: Record<string, string>; body: Uint8Array }) {
+export async function fetchLicenseServer(url: string, init: { method: string; headers: Record<string, string>; body?: Uint8Array }) {
   const proxy = (process.env.POD_SYSTEM_PROXY || "").trim()
   if (proxy) {
     try {
@@ -128,6 +128,11 @@ function remember(rel: string, url: string) {
   db().prepare("INSERT OR REPLACE INTO public_urls (hash, url) VALUES (?, ?)").run(`rel:${rel}`, url)
 }
 
+// 从图床拉下来的图，记住它原本的图床链接，之后推送直接复用，不会重复上传、也不会因链接变化把别人的数据顶掉。
+export function rememberPublicUrl(rel: string, url: string) {
+  remember(rel, url)
+}
+
 // 新生成的图立刻同步到图床，并记下「本机路径 -> 图床链接」。只有配了 Superbed 令牌才会做。
 export async function mirrorFile(rel: string, buf: Buffer, ext: string) {
   if (!superbedToken()) return
@@ -173,14 +178,15 @@ export async function publishImages(rels: string[]) {
   const worker = async () => {
     for (let rel = queue.shift(); rel; rel = queue.shift()) {
       try {
-        const known = superbedToken() ? cached(`rel:${rel}`) : undefined
+        // 文件名带时间戳、内容不会再变，传过一次就记下链接，批量同步商品时不用重复读盘上传
+        const known = cached(`rel:${rel}`)
         if (known) {
           urls.set(rel, known)
           continue
         }
         const ext = rel.split(".").pop()?.toLowerCase() || "jpg"
         const url = await uploadOne(await readFileRel(rel), ext)
-        if (superbedToken()) remember(rel, url)
+        remember(rel, url)
         urls.set(rel, url)
       } catch (e) {
         failed.set(rel, e instanceof Error ? e.message : "上传失败")
