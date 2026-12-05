@@ -1,4 +1,5 @@
-import { addPeer, discover, listPeers, pullFromPeer, removePeer, selfInfo } from "@/lib/lan-share"
+import { addPeer, discover, lanPort, listPeers, pullFromPeer, removePeer, selfInfo } from "@/lib/lan-share"
+import { startTunnel, stopTunnel, tunnelState } from "@/lib/tunnel"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 90
@@ -6,13 +7,18 @@ export const maxDuration = 90
 const publicPeers = () => listPeers().map(({ url, name }) => ({ url, name }))
 
 export async function GET() {
-  return Response.json({ self: selfInfo(), peers: publicPeers() })
+  return Response.json({ self: selfInfo(), peers: publicPeers(), tunnel: tunnelState() })
 }
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { action?: string; url?: string; key?: string; after?: number }
   try {
     switch (body.action) {
+      case "tunnel-start":
+        return Response.json({ tunnel: await startTunnel(lanPort()) })
+      case "tunnel-stop":
+        stopTunnel()
+        return Response.json({ tunnel: tunnelState() })
       case "discover":
         return Response.json({ found: await discover(), peers: publicPeers() })
       case "add":

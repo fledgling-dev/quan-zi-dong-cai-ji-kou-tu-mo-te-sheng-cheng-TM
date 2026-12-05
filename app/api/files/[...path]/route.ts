@@ -1,5 +1,7 @@
 import fs from "node:fs/promises"
+import { getAccessKey } from "@/lib/db"
 import { resolveExisting } from "@/lib/files"
+import { isTunnelRequest } from "@/lib/tunnel-guard"
 
 const types: Record<string, string> = {
   png: "image/png",
@@ -9,7 +11,10 @@ const types: Record<string, string> = {
   gif: "image/gif",
 }
 
-export async function GET(_req: Request, ctx: { params: Promise<{ path: string[] }> }) {
+export async function GET(req: Request, ctx: { params: Promise<{ path: string[] }> }) {
+  if (isTunnelRequest(req.headers) && req.headers.get("x-pod-key") !== getAccessKey()) {
+    return new Response("Unauthorized", { status: 401 })
+  }
   const { path: parts } = await ctx.params
   try {
     const abs = await resolveExisting(parts.join("/"))

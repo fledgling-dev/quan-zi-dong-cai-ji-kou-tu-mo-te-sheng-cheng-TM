@@ -76,9 +76,10 @@ export function removePeer(url: string) {
 
 export function normalizeUrl(input: string): string {
   let u = input.trim().replace(/\/+$/, "")
-  if (!/^https?:\/\//i.test(u)) u = `http://${u}`
+  const explicit = /^https?:\/\//i.test(u)
+  if (!explicit) u = /\.trycloudflare\.com(\/|$)/i.test(u) ? `https://${u}` : `http://${u}`
   const parsed = new URL(u)
-  if (!parsed.port) parsed.port = "3210"
+  if (!parsed.port && parsed.protocol === "http:") parsed.port = "3210"
   return `${parsed.protocol}//${parsed.host}`
 }
 
@@ -120,17 +121,18 @@ async function fetchManifest(url: string, key: string, after: number, limit: num
     headers: { "x-pod-key": key },
     signal: AbortSignal.timeout(20_000),
   }).catch((e) => {
-    throw new Error(`连不上 ${url}：${describeNetworkError(e)}。检查两台电脑是否在同一个路由器下，对方软件是否已打开，防火墙是否放行`)
+    throw new Error(`连不上 ${url}：${describeNetworkError(e)}。检查对方软件是否已打开；局域网地址要在同一个路由器下，互联网地址要对方还开着共享（每次开启地址会变）`)
   })
-  if (res.status === 401) throw new Error("访问密钥不对，请到对方电脑的「局域网共享」里复制")
+  if (res.status === 401) throw new Error("访问密钥不对，请到对方电脑的「共享」里复制")
+  if (res.status === 404 || res.status === 530) throw new Error("对方的共享已关闭或地址已变化，请让对方重新开启并复制新地址")
   if (!res.ok) throw new Error(`对方返回 ${res.status}`)
   return (await res.json()) as { items: ManifestItem[]; next: number; done: boolean; total: number }
 }
 
 export async function addPeer(rawUrl: string, key: string): Promise<Peer> {
   const url = normalizeUrl(rawUrl)
-  const info = await probe(url, 3000)
-  if (!info) throw new Error(`${url} 上没有找到本软件，检查地址、端口，以及对方软件是否已打开`)
+  const info = await probe(url, 8000)
+  if (!info) throw new Error(`${url} 上没有找到本软件，检查地址是否完整、对方软件是否已打开，以及对方是否还开着互联网共享（地址每次开启都会变）`)
   await fetchManifest(url, key.trim(), 0, 0)
   const peer: Peer = { url, key: key.trim(), name: info.name }
   savePeers([...listPeers().filter((p) => p.url !== url), peer])
@@ -161,8 +163,11 @@ export async function pullFromPeer(url: string, after: number): Promise<LanPullR
     },
   }))
   const ctx: Ctx = {
-    src: { get: (u) => fetch(u, { signal: AbortSignal.timeout(30_000) }), publicUrl: (u) => publicByUrl.get(u) },
-    gate: limiter(12),
+    src: {
+      get: (u) => fetch(u, { headers: { "x-pod-key": peer.key }, signal: AbortSignal.timeout(60_000) }),
+      publicUrl: (u) => publicByUrl.get(u),
+    },
+    gate: limiter(peer.url.startsWith("https:") ? 8 : 12),
   }
   const tally = await applyBatch(ctx, items)
   return { ...tally, next: data.next, got: items.length, total: data.total, done: data.done }
