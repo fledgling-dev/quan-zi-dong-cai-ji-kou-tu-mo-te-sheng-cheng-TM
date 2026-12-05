@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 import { getProduct, listProducts, type Product } from "@/lib/db"
 import { COLOR_NAMES, GARMENTS, garmentOf, toneColor } from "@/lib/garments"
 import { colorModelImage } from "@/lib/pipeline"
-import { cloudConfigured, publishImages } from "@/lib/public-images"
+import { cloudConfigured, pendingPublish, publishImages } from "@/lib/public-images"
 import { buildTemuPackage, DEFAULT_TEMU_OPTIONS, type Listing, type TemuOptions } from "@/lib/temu-export"
 
 export const dynamic = "force-dynamic"
@@ -21,6 +21,7 @@ type Body = Partial<{
   withImages: boolean
   garments: string[]
   colors: string[]
+  plan: boolean
 }>
 
 function text(v: unknown, fallback: string) {
@@ -108,12 +109,20 @@ export async function POST(req: Request) {
     }
   }
 
+  const publishing = !manualPrefix && cloudConfigured()
+
+  // 预检：只告诉前端哪些图还没传图床，由前端分批上传并显示进度
+  if (body.plan) {
+    const rels = listings.flatMap((l) => l.variants.map((v) => v.rel))
+    return NextResponse.json({ pending: publishing ? pendingPublish(rels) : [] })
+  }
+
   // 妙手/TEMU 需要从公网下载图片：没有手动填写地址前缀时，把图片传到卡密服务器的公网存储
   let urlOf: ((rel: string) => string) | undefined
   let uploadFailed = 0
-  if (!manualPrefix && cloudConfigured()) {
+  if (publishing) {
     const rels = listings.flatMap((l) => l.variants.map((v) => v.rel))
-    const { urls, failed } = await publishImages(rels)
+    const { urls, failed } = await publishImages(rels, { compress: true })
     uploadFailed = failed.size
     // 表格里混进本机地址，妙手读不到、整张表等于作废：宁可不导出，让用户先把上传问题解决。
     if (failed.size) {

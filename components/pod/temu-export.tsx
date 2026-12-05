@@ -62,23 +62,60 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
     return failed
   }
 
+  function exportBody(extra: Record<string, unknown> = {}) {
+    return JSON.stringify({
+      ids: selectedIds,
+      garments,
+      colors,
+      ...form,
+      baseWeight: Number(form.baseWeight),
+      weightStep: Number(form.weightStep),
+      ...extra,
+    })
+  }
+
+  // 先问服务器哪些图还没传图床，分批并行上传并显示进度；传完后导出时全是现成链接，几秒就能打包。
+  async function uploadPending() {
+    const plan = await fetch("/api/export/temu", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: exportBody({ plan: true }),
+    })
+      .then((r) => r.json())
+      .catch(() => ({}) as { pending?: string[] })
+    const pending: string[] = Array.isArray(plan.pending) ? plan.pending : []
+    if (pending.length === 0) return
+    const batches: string[][] = []
+    for (let i = 0; i < pending.length; i += 8) batches.push(pending.slice(i, i + 8))
+    let done = 0
+    let next = 0
+    const worker = async () => {
+      for (let i = next++; i < batches.length; i = next++) {
+        const res = await fetch("/api/export/temu/publish", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ rels: batches[i] }),
+        })
+        const data = (await res.json().catch(() => ({}))) as { failed?: { reason: string }[] }
+        done += batches[i].length - (data.failed?.length ?? batches[i].length)
+        setMessage(`正在上传图片到图床 ${done}/${pending.length}（已传过的不会重复上传）…`)
+      }
+    }
+    setMessage(`正在上传图片到图床 0/${pending.length}（已传过的不会重复上传）…`)
+    await Promise.all(Array.from({ length: Math.min(3, batches.length) }, worker))
+  }
+
   async function download() {
     setBusy(true)
     setMessage(null)
     try {
       const failedGen = await prepareImages()
+      await uploadPending()
       setMessage("正在打包表格和图片…")
       const res = await fetch("/api/export/temu", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          ids: selectedIds,
-          garments,
-          colors,
-          ...form,
-          baseWeight: Number(form.baseWeight),
-          weightStep: Number(form.weightStep),
-        }),
+        body: exportBody(),
       })
       if (!res.ok) {
         const data = (await res.json().catch(() => ({}))) as { error?: string }

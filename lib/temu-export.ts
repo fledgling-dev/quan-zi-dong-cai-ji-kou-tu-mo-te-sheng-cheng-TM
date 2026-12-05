@@ -213,12 +213,19 @@ export async function buildTemuPackage(listings: Listing[], o: TemuOptions, urlO
         // A missing file only drops that image from the zip.
       }
     }
+    const jobs: (() => Promise<void>)[] = []
     for (const l of ready) {
       const id = mainId(l.product, l.garment.id)
-      for (const v of l.variants) await add(id, `模特图-${v.color}`, v.rel)
-      await add(id, "印花图", l.product.print_image)
-      await add(id, "原主图", l.product.original_image)
+      for (const v of l.variants) jobs.push(() => add(id, `模特图-${v.color}`, v.rel))
+      jobs.push(() => add(id, "印花图", l.product.print_image))
+      jobs.push(() => add(id, "原主图", l.product.original_image))
     }
+    const queue = [...jobs]
+    await Promise.all(
+      Array.from({ length: 8 }, async () => {
+        for (let job = queue.shift(); job; job = queue.shift()) await job()
+      }),
+    )
   }
   return { zip: zipSync(files), exported: new Set(ready.map((l) => l.product.id)).size, listings: ready.length }
 }

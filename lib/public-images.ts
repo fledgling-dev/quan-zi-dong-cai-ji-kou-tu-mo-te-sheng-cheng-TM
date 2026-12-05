@@ -170,8 +170,26 @@ export async function superbedUsage(token = superbedToken()): Promise<SuperbedUs
   return { plan: u.plan ?? "", planExpiresAt: u.plan_expires_at ?? null, used, limit, remaining: limit === null ? null : Math.max(0, limit - used) }
 }
 
+// 不透明的大 PNG（模特图）转成 JPEG 再上传，体积通常缩到三分之一以下，走 VPN 时上传快很多。
+// 带透明通道的印花图不能转，调用方只对模特图开启。
+async function compressForUpload(buf: Buffer, ext: string): Promise<{ buf: Buffer; ext: string }> {
+  if (ext !== "png" || buf.length < 300_000) return { buf, ext }
+  try {
+    const sharp = (await import("sharp")).default
+    const out = await sharp(buf).flatten({ background: "#ffffff" }).jpeg({ quality: 90, mozjpeg: true }).toBuffer()
+    return out.length < buf.length ? { buf: out, ext: "jpg" } : { buf, ext }
+  } catch {
+    return { buf, ext }
+  }
+}
+
+// 还没传过图床的图，导出前先挑出来单独上传并显示进度。
+export function pendingPublish(rels: string[]) {
+  return [...new Set(rels)].filter((rel) => !cached(`rel:${rel}`))
+}
+
 // 返回 相对路径 -> 公网链接。妙手/TEMU 要从公网下载图片，本机地址它访问不到。已同步过的图直接用记录的链接。
-export async function publishImages(rels: string[]) {
+export async function publishImages(rels: string[], opts: { compress?: boolean; concurrency?: number } = {}) {
   const urls = new Map<string, string>()
   const failed = new Map<string, string>()
   const queue = [...new Set(rels)]
@@ -184,8 +202,11 @@ export async function publishImages(rels: string[]) {
           urls.set(rel, known)
           continue
         }
-        const ext = rel.split(".").pop()?.toLowerCase() || "jpg"
-        const url = await uploadOne(await readFileRel(rel), ext)
+        const raw = await readFileRel(rel)
+        const { buf, ext } = opts.compress
+          ? await compressForUpload(raw, rel.split(".").pop()?.toLowerCase() || "jpg")
+          : { buf: raw, ext: rel.split(".").pop()?.toLowerCase() || "jpg" }
+        const url = await uploadOne(buf, ext)
         remember(rel, url)
         urls.set(rel, url)
       } catch (e) {
@@ -193,6 +214,6 @@ export async function publishImages(rels: string[]) {
       }
     }
   }
-  await Promise.all(Array.from({ length: 4 }, worker))
+  await Promise.all(Array.from({ length: Math.max(1, opts.concurrency ?? 8) }, worker))
   return { urls, failed }
 }
