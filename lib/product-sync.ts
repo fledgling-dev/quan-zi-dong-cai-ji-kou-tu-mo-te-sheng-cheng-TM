@@ -92,7 +92,7 @@ export async function syncStatus() {
 
 const sha = (s: string) => crypto.createHash("sha1").update(s).digest("hex")
 
-function toItem(p: Product, urls: Map<string, string>): SyncItem | null {
+export function toItem(p: Product, urls: Map<string, string>): SyncItem | null {
   const print = p.print_image ? urls.get(p.print_image) : null
   if (!print) return null
   const variants: Variants = {}
@@ -154,19 +154,88 @@ export async function pushChunk(after: number, limit = 20): Promise<PushResult> 
   return { next: rows[rows.length - 1].id, scanned: rows.length, pushed, failed: failedCount, error, done: rows.length < limit }
 }
 
-async function download(kind: FileKind, id: number, url: string | null): Promise<string | null> {
-  if (!url) return null
-  try {
-    const res = await fetchLicenseServer(url, { method: "GET", headers: {} })
-    if (!res.ok) return null
-    const buf = Buffer.from(await res.arrayBuffer())
-    if (!buf.length) return null
-    const rel = await saveFile(kind, id, buf, extFromType(res.headers.get("content-type"), url))
-    rememberPublicUrl(rel, url)
-    return rel
-  } catch {
-    return null
+// 下载来源：图床（走 VPN/直连）或局域网里的另一台电脑。publicUrl 返回这张图原本的图床链接，用来之后推送时复用。
+export type Source = { get: (url: string) => Promise<Response>; publicUrl: (url: string) => string | undefined }
+type Gate = <T>(run: () => Promise<T>) => Promise<T>
+export type Ctx = { src: Source; gate: Gate }
+
+// 同时进行的下载数上限，超出的排队，避免一次开几十个连接把图床或网络打满。
+export function limiter(max: number): Gate {
+  let active = 0
+  const waiting: Array<() => void> = []
+  return async (run) => {
+    if (active >= max) await new Promise<void>((r) => waiting.push(r))
+    else active++
+    try {
+      return await run()
+    } finally {
+      const next = waiting.shift()
+      if (next) next()
+      else active--
+    }
   }
+}
+
+async function mapPool<T, R>(list: T[], size: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(list.length)
+  let i = 0
+  await Promise.all(
+    Array.from({ length: Math.min(size, list.length) }, async () => {
+      for (let n = i++; n < list.length; n = i++) out[n] = await fn(list[n])
+    }),
+  )
+  return out
+}
+
+const proxyHosts = new Set<string>()
+
+// 授权服务器（vercel.app）上的图要走 VPN；图床（Superbed 等）的图直连通常更快，直连不通的域名记下来，之后直接走 VPN 通道。
+async function fetchImage(url: string): Promise<Response> {
+  let host = ""
+  try {
+    host = new URL(url).host
+  } catch {}
+  const viaProxy = () => fetchLicenseServer(url, { method: "GET", headers: {} })
+  const licenseHosts = servers().map((s) => {
+    try {
+      return new URL(s).host
+    } catch {
+      return ""
+    }
+  })
+  if (licenseHosts.includes(host) || proxyHosts.has(host)) return viaProxy()
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) })
+    if (res.status < 500) return res
+  } catch {}
+  proxyHosts.add(host)
+  return viaProxy()
+}
+
+const cloudCtx: Ctx = { src: { get: fetchImage, publicUrl: (u) => u }, gate: limiter(10) }
+
+async function download(ctx: Ctx, kind: FileKind, id: number, url: string | null): Promise<string | null> {
+  if (!url) return null
+  return ctx.gate(async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await ctx.src.get(url)
+        if (res.status === 404) return null
+        if (res.ok) {
+          const buf = Buffer.from(await res.arrayBuffer())
+          if (buf.length) {
+            // 并发下载同一个商品的多张图，文件名里加随机后缀，避免同一毫秒保存时互相覆盖
+            const rel = await saveFile(kind, id, buf, extFromType(res.headers.get("content-type"), url), crypto.randomBytes(3).toString("hex"))
+            const pub = ctx.src.publicUrl(url)
+            if (pub) rememberPublicUrl(rel, pub)
+            return rel
+          }
+        }
+      } catch {}
+      await new Promise((r) => setTimeout(r, 600 * (attempt + 1)))
+    }
+    return null
+  })
 }
 
 function findLocal(item: SyncItem): Product | undefined {
@@ -186,18 +255,18 @@ function setFields(id: number, fields: Record<string, string | number | null>, u
     .run(...keys.map((k) => fields[k]), updatedAt, id)
 }
 
-async function downloadVariants(id: number, urls: Variants, have: Variants): Promise<Variants> {
+async function downloadVariants(ctx: Ctx, id: number, urls: Variants, have: Variants): Promise<Variants> {
   const out: Variants = { ...have }
-  for (const [k, url] of Object.entries(urls)) {
-    if (out[k]) continue
-    const rel = await download("model", id, url)
-    if (rel) out[k] = rel
-  }
+  const todo = Object.entries(urls).filter(([k]) => !out[k])
+  const got = await Promise.all(todo.map(async ([k, url]) => [k, await download(ctx, "model", id, url)] as const))
+  for (const [k, rel] of got) if (rel) out[k] = rel
   return out
 }
 
+type Outcome = "created" | "updated" | "skipped" | "failed"
+
 // 返回 created / updated / skipped / failed
-async function applyItem(item: SyncItem): Promise<"created" | "updated" | "skipped" | "failed"> {
+async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
   const local = findLocal(item)
   const img = item.images
   if (local) {
@@ -214,14 +283,19 @@ async function applyItem(item: SyncItem): Promise<"created" | "updated" | "skipp
         qualified: item.qualified,
       })
     }
-    if (!local.original_image) fields.original_image = await download("orig", local.id, img.original)
-    if (!local.print_image) {
-      fields.print_image = await download("print", local.id, img.print)
-      if (fields.print_image) Object.assign(fields, { print_tone: item.print_tone, print_side: item.print_side, cut_status: "done" })
-    }
-    if (!local.model_image) fields.model_image = await download("model", local.id, img.model)
     const have = parseVariants(local.model_images)
-    const merged = await downloadVariants(local.id, img.variants, have)
+    const [original, print, model, merged] = await Promise.all([
+      local.original_image ? null : download(ctx, "orig", local.id, img.original),
+      local.print_image ? null : download(ctx, "print", local.id, img.print),
+      local.model_image ? null : download(ctx, "model", local.id, img.model),
+      downloadVariants(ctx, local.id, img.variants, have),
+    ])
+    if (!local.original_image) fields.original_image = original
+    if (!local.print_image) {
+      fields.print_image = print
+      if (print) Object.assign(fields, { print_tone: item.print_tone, print_side: item.print_side, cut_status: "done" })
+    }
+    if (!local.model_image) fields.model_image = model
     if (Object.keys(merged).length !== Object.keys(have).length) fields.model_images = JSON.stringify(merged)
     for (const k of Object.keys(fields)) if (fields[k] === null && !["new_title", "new_title_zh", "title_lang", "keywords", "design_desc"].includes(k)) delete fields[k]
     if (!Object.keys(fields).length) return "skipped"
@@ -243,14 +317,18 @@ async function applyItem(item: SyncItem): Promise<"created" | "updated" | "skipp
   } catch {
     return "skipped"
   }
-  const print = await download("print", id, img.print)
+  const [print, original, model, variants] = await Promise.all([
+    download(ctx, "print", id, img.print),
+    download(ctx, "orig", id, img.original),
+    download(ctx, "model", id, img.model),
+    downloadVariants(ctx, id, img.variants, {}),
+  ])
   if (!print) {
     db().prepare("DELETE FROM products WHERE id = ?").run(id)
+    // 印花没下下来就整条作废，顺手清掉已经下好的其他图，下次重新拉
+    await Promise.all([original, model, ...Object.values(variants)].filter((r): r is string => !!r).map((r) => removeFileRel(r)))
     return "failed"
   }
-  const original = await download("orig", id, img.original)
-  const model = await download("model", id, img.model)
-  const variants = await downloadVariants(id, img.variants, {})
   setFields(
     id,
     {
@@ -272,6 +350,29 @@ async function applyItem(item: SyncItem): Promise<"created" | "updated" | "skipp
   return "created"
 }
 
+export type Tally = { created: number; updated: number; skipped: number; failed: number }
+
+// 一批商品并发处理（同时 6 个商品，图片总下载数由 ctx.gate 限流）；失败的稍等一下自动再试一次，偶发的网络抖动不用用户重点。
+export async function applyBatch(ctx: Ctx, items: SyncItem[]): Promise<Tally> {
+  const run = async (item: SyncItem): Promise<Outcome> => {
+    try {
+      return await applyItem(ctx, item)
+    } catch {
+      return "failed"
+    }
+  }
+  const results = await mapPool(items, 6, run)
+  const retryIdx = results.flatMap((r, i) => (r === "failed" ? [i] : []))
+  if (retryIdx.length) {
+    await new Promise((r) => setTimeout(r, 1500))
+    const again = await mapPool(retryIdx, 6, (i) => run(items[i]))
+    retryIdx.forEach((i, n) => (results[i] = again[n]))
+  }
+  const tally: Tally = { created: 0, updated: 0, skipped: 0, failed: 0 }
+  for (const r of results) tally[r]++
+  return tally
+}
+
 export type PullResult = {
   next: number
   got: number
@@ -289,17 +390,11 @@ export function pullStart(full: boolean): number {
   return full || empty ? 0 : Number(getSetting(REV_KEY, "0")) || 0
 }
 
-export async function pullChunk(since: number, limit = 8): Promise<PullResult> {
+export async function pullChunk(since: number, limit = 16): Promise<PullResult> {
   const r = await callServer<{ items: SyncItem[]; total: number }>("GET", `/api/sync/products?since=${since}&limit=${limit}`)
   const out: PullResult = { next: since, got: r.items.length, created: 0, updated: 0, skipped: 0, failed: 0, total: r.total, done: r.items.length < limit }
-  for (const item of r.items) {
-    try {
-      out[await applyItem(item)]++
-    } catch {
-      out.failed++
-    }
-    if (typeof item.rev === "number") out.next = Math.max(out.next, item.rev)
-  }
+  Object.assign(out, await applyBatch(cloudCtx, r.items))
+  for (const item of r.items) if (typeof item.rev === "number") out.next = Math.max(out.next, item.rev)
   // 这一批里有下载失败的就不推进「已拉到」的位置记录，下次会重试；成功才记下进度
   if (out.failed === 0) setSetting(REV_KEY, String(Math.max(out.next, Number(getSetting(REV_KEY, "0")) || 0)))
   return out
