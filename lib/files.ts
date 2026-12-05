@@ -14,8 +14,8 @@ function within(base: string, rel: string): string {
   return abs
 }
 
-export async function saveFile(kind: FileKind, id: number, buffer: Buffer, ext: string): Promise<string> {
-  const rel = `${kind}/${id}-${Date.now()}.${ext}`
+export async function saveFile(kind: FileKind, id: number, buffer: Buffer, ext: string, tag?: string): Promise<string> {
+  const rel = `${kind}/${id}-${Date.now()}${tag ? `-${tag}` : ""}.${ext}`
   const abs = within(filesDir(), rel)
   await fs.mkdir(path.dirname(abs), { recursive: true })
   await fs.writeFile(abs, buffer)
