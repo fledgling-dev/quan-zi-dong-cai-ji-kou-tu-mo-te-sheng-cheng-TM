@@ -1,7 +1,7 @@
 "use client"
 
 import { useCallback, useEffect, useRef, useState } from "react"
-import useSWR from "swr"
+import useSWR, { mutate as mutateGlobal } from "swr"
 import { Button } from "@/components/ui/button"
 import type { EngineHealth, MattingPrefs } from "@/lib/engine"
 import { call, fetcher } from "./api"
@@ -28,6 +28,7 @@ type Item = {
   shirt?: string
   message?: string
   seconds?: number
+  cost?: number
   error?: string
   saved?: boolean
 }
@@ -158,7 +159,9 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
         shirt: res.headers.get("x-shirt") || "",
         message: decodeURIComponent(res.headers.get("x-message") || ""),
         seconds: Number(res.headers.get("x-seconds") || 0),
+        cost: Number(res.headers.get("x-cost") || 0),
       })
+      void mutateGlobal("/api/ai/providers")
     } catch (e) {
       update(item.id, { status: "fail", error: e instanceof Error ? e.message : "抠图失败" })
     }
@@ -239,6 +242,9 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
                 <option value="auto">Google AI + 本地兜底（推荐）</option>
                 <option value="local">仅本地 U2-Net（免费、离线）</option>
                 <option value="ai">仅 Google AI</option>
+                <option value="qwen">阿里千问 Qwen-Image 重绘提取（按张收费）</option>
+                <option value="seedream">豆包 Seedream 重绘提取（按张收费）</option>
+                <option value="volc">火山抠图 API（按次收费，最便宜）</option>
               </select>
             </Field>
             <Field label="衣服颜色">
@@ -405,7 +411,7 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
                 </p>
                 {item.status === "done" && (
                   <p className="text-xs text-muted-foreground">
-                    {item.method} · 可信度 {Math.round((item.confidence ?? 0) * 100)}% · {item.shirt === "black" ? "黑衣" : item.shirt === "white" ? "白衣" : "—"} · {item.seconds}s
+                    {item.method} · 可信度 {Math.round((item.confidence ?? 0) * 100)}% · {item.shirt === "black" ? "黑衣" : item.shirt === "white" ? "白衣" : "—"} · {item.seconds}s{item.cost ? ` · 本次 ¥${item.cost.toFixed(3)}` : ""}
                   </p>
                 )}
                 {item.message && <p className="text-xs text-amber-800 text-pretty">{item.message}</p>}

@@ -1,7 +1,8 @@
-import { generateImage, generateText, Output } from "ai"
+import { generateText, Output } from "ai"
 import { z } from "zod"
 import sharp from "./sharp-lazy"
-import { explainAiError, imageModel, textModel } from "./ai-model"
+import { generateImageBuffer } from "./ai-image"
+import { textModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Side, type Tone } from "./db"
 import { hashBuffer, readFileRel, saveFile } from "./files"
 import { colorOf, garmentOf, modelColor, type Spot } from "./garments"
@@ -198,17 +199,12 @@ export async function generateBlankModel(
   const tone: Tone = color.dark ? "black" : "white"
   const spot = side === "back" ? g.back : g.front
   const count = listBlankModels().filter((m) => m.garment === g.id && modelColor(m) === color.name && m.side === side).length
-  let image
-  try {
-    ;({ image } = await generateImage({
-      model: imageModel(),
-      prompt: modelPrompt(g.id, color.name, side, count, gender),
-      aspectRatio: "3:4",
-    }))
-  } catch (e) {
-    throw explainAiError(e)
-  }
-  const buffer = await sharp(Buffer.from(image.uint8Array)).jpeg({ quality: 92 }).toBuffer()
+  const { image } = await generateImageBuffer({
+    prompt: modelPrompt(g.id, color.name, side, count, gender),
+    aspect: "3:4",
+    kind: "AI 模特图",
+  })
+  const buffer = await sharp(image).jpeg({ quality: 92 }).toBuffer()
   const info = db()
     .prepare("INSERT INTO blank_models (tone, side, garment, color, image, px, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)")
     .run(tone, side, g.id, color.name, side === "front" ? (g.px ?? 0.5) : 0.5, spot.py, spot.pw, now())

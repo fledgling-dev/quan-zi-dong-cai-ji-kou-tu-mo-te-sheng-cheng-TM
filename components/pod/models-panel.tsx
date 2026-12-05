@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
 import { COLORS, GARMENTS, garmentOf, modelColor } from "@/lib/garments"
+import { AiProvidersPanel } from "./ai-providers-panel"
 import { call, fileUrl } from "./api"
 
 const inputCls = "h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
@@ -238,6 +239,7 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
 
   return (
     <section className="flex flex-col gap-4">
+      <AiProvidersPanel />
       <p className="max-w-3xl text-sm text-muted-foreground text-pretty">
         模特库里放不带印花的空白衣服模特，按「款式 + 颜色 + 正反面」分类。每个商品抠出印花后，会按款式和颜色自动选一个「参与自动选用」的模特合成上身图。可以让 AI 生成，也可以上传自己的模特照片；上传后拖动滑块把印花落点对准胸前，选一个商品就能实时试穿。
       </p>
