@@ -8,8 +8,9 @@
   "scripts": {
     "build:script": "node scripts/build-script.mjs",
     "start": "npm run build:script && electron .",
-    "dist": "npm run build:script && npm run build:host && npm run build:engine && npm run fetch:lingtu && electron-builder --win --x64 --publish never",
+    "dist": "npm run build:script && npm run build:host && npm run build:engine && npm run fetch:lingtu && npm run fetch:cloudflared && electron-builder --win --x64 --publish never",
     "fetch:lingtu": "node scripts/fetch-lingtu.mjs",
+    "fetch:cloudflared": "node scripts/fetch-cloudflared.mjs",
     "build:host": "node scripts/build-host.mjs",
     "build:engine": "node scripts/build-engine.mjs"
   },
@@ -62,6 +63,13 @@
       {
         "from": "engine",
         "to": "engine",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "tunnel",
+        "to": "tunnel",
         "filter": [
           "**/*"
         ]

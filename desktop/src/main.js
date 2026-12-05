@@ -423,6 +423,14 @@ function engineExe() {
   return fs.existsSync(py) && fs.existsSync(script) ? { dir, exe: py, pre: [script] } : null
 }
 
+// cloudflared.exe powers "互联网共享"; it is bundled by scripts/fetch-cloudflared.mjs at build time.
+function cloudflaredPath() {
+  const exe = app.isPackaged
+    ? path.join(process.resourcesPath, 'tunnel', 'cloudflared.exe')
+    : path.join(__dirname, '..', 'tunnel', 'cloudflared.exe')
+  return fs.existsSync(exe) ? exe : ''
+}
+
 function stopEngine() {
   const proc = engineProc
   engineProc = null
@@ -575,6 +583,7 @@ async function startHostOnce() {
         : {}),
       ...(aiKey ? { AI_GATEWAY_API_KEY: aiKey } : {}),
       ...(systemProxy ? { POD_SYSTEM_PROXY: systemProxy } : {}),
+      ...(cloudflaredPath() ? { POD_CLOUDFLARED: cloudflaredPath() } : {}),
   }, dir)
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,

@@ -133,6 +133,11 @@ export function rememberPublicUrl(rel: string, url: string) {
   remember(rel, url)
 }
 
+// 这张本机图已经传过图床时的链接；局域网共享时一并告诉对方，对方之后推送就不用重复上传。
+export function knownPublicUrl(rel: string): string | undefined {
+  return cached(`rel:${rel}`)
+}
+
 // 新生成的图立刻同步到图床，并记下「本机路径 -> 图床链接」。只有配了 Superbed 令牌才会做。
 export async function mirrorFile(rel: string, buf: Buffer, ext: string) {
   if (!superbedToken()) return
