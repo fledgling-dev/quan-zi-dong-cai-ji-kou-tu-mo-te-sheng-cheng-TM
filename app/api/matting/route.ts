@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { DEFAULT_MATTING_PREFS, engineMatte, getMattingConfig, type MattingPrefs } from "@/lib/engine"
+import { DEFAULT_MATTING_PREFS, getMattingConfig, type MattingPrefs } from "@/lib/engine"
+import { matteImage } from "@/lib/matte"
 
 export const maxDuration = 300
 export const dynamic = "force-dynamic"
@@ -32,7 +33,7 @@ export async function POST(req: Request) {
   const image = Buffer.from(await req.arrayBuffer())
   if (image.length < 100) return NextResponse.json({ error: "图片为空" }, { status: 400 })
   try {
-    const r = await engineMatte(image, prefs)
+    const r = await matteImage(image, prefs)
     return new Response(new Uint8Array(r.png), {
       headers: {
         "content-type": "image/png",
@@ -41,7 +42,8 @@ export async function POST(req: Request) {
         "x-shirt": r.shirt,
         "x-message": encodeURIComponent(r.message),
         "x-seconds": String(r.seconds),
-        "access-control-expose-headers": "x-method,x-confidence,x-shirt,x-message,x-seconds",
+        "x-cost": String(r.cost),
+        "access-control-expose-headers": "x-method,x-confidence,x-shirt,x-message,x-seconds,x-cost",
       },
     })
   } catch (e) {

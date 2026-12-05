@@ -1,5 +1,6 @@
 import { db, getProduct, getSettings, now, updateProduct, type Tone } from "./db"
-import { engineHealth, engineMatte, getMattingConfig } from "./engine"
+import { engineHealth, getMattingConfig } from "./engine"
+import { matteImage } from "./matte"
 import { readFileRel, saveFile } from "./files"
 import { detectTone } from "./compose"
 import { runAutoModel, runTitle } from "./pipeline"
@@ -29,9 +30,9 @@ function claimNext(): { id: number; original_image: string } | undefined {
 // Cut out the print, take the tee colour from the original photo, then title + keywords + model image.
 async function processOne(job: { id: number; original_image: string }): Promise<"ok" | "engine-down"> {
   const started = Date.now()
-  let cut: Awaited<ReturnType<typeof engineMatte>>
+  let cut: Awaited<ReturnType<typeof matteImage>>
   try {
-    cut = await engineMatte(await readFileRel(job.original_image), getMattingConfig().prefs)
+    cut = await matteImage(await readFileRel(job.original_image), getMattingConfig().prefs)
   } catch (e) {
     const msg = message(e)
     if (msg.includes("连不上") || msg.includes("未启动")) {

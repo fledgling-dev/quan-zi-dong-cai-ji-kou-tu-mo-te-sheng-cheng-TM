@@ -7,7 +7,7 @@ export function engineUrl(): string {
 }
 
 export type MattingPrefs = {
-  mode: "auto" | "local" | "ai"
+  mode: "auto" | "local" | "ai" | "qwen" | "seedream" | "volc"
   shirt: "auto" | "black" | "white"
   sensitivity: number
   feather: number
