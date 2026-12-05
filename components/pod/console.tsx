@@ -16,7 +16,7 @@ import { ProductCard } from "./product-card"
 import { ProductSync } from "./product-sync"
 import { SetupPanel } from "./setup-panel"
 import { SloganBgm } from "./slogan-bgm"
-import { TemuExport } from "./temu-export"
+import { TemuExport, TemuExportStatusBar } from "./temu-export"
 import { TitleBankPanel } from "./title-bank-panel"
 
 type Tab = "inbox" | "products" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
@@ -211,6 +211,8 @@ export function Console() {
           ))}
         </nav>
       </header>
+
+      {tab !== "products" && <TemuExportStatusBar />}
 
       {tab === "inbox" && <InboxPanel models={blankModels} onMoved={() => mutate()} />}
 

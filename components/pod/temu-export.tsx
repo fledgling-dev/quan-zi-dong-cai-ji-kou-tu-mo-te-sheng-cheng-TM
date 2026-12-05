@@ -1,8 +1,8 @@
 "use client"
 
-import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { COLORS, GARMENTS } from "@/lib/garments"
+import { patchExport, startTemuExport, useTemuExport, type ExportForm } from "./temu-export-store"
 
 const FIELD = "h-8 w-full rounded-md border border-input bg-background px-2 text-sm"
 
@@ -15,143 +15,40 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
+// 导出任务在后台继续跑，切到别的页签时也能在顶部看到进度。
+export function TemuExportStatusBar() {
+  const { busy, message, progress } = useTemuExport()
+  if (!busy) return null
+  const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : null
+  return (
+    <div role="status" className="flex flex-col gap-2 rounded-lg border border-border bg-card px-4 py-3 text-sm">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-pretty">TEMU 导出进行中：{message ?? "准备中…"}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">可以切换页签，任务不会中断</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+        <div
+          className={`h-full rounded-full bg-primary transition-all ${percent === null ? "w-1/3 animate-pulse" : ""}`}
+          style={percent === null ? undefined : { width: `${percent}%` }}
+        />
+      </div>
+    </div>
+  )
+}
+
 export function TemuExport({ selectedIds, total }: { selectedIds: number[]; total: number }) {
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  const [garments, setGarments] = useState<string[]>(["tee"])
-  const [colors, setColors] = useState<string[]>([])
-  const [form, setForm] = useState({
-    prefix: "",
-    currency: "CNY",
-    price: "22",
-    stock: "1000",
-    sizes: "S,M,L,XL,XXL",
-    dimensions: "35*25*1",
-    baseWeight: "0.185",
-    weightStep: "0.01",
-    withImages: true,
-  })
+  const { open, busy, message, progress, garments, colors, form } = useTemuExport()
 
-  const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm((f) => ({ ...f, [key]: value }))
+  const set = <K extends keyof ExportForm>(key: K, value: ExportForm[K]) => patchExport({ form: { ...form, [key]: value } })
   const scope = selectedIds.length > 0 ? `已选 ${selectedIds.length} 个` : `全部 ${total} 个`
+  const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : null
 
-  const toggle = (list: string[], v: string, apply: (next: string[]) => void) =>
-    apply(list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
-
-  async function prepareImages() {
-    if (colors.length === 0) return 0
-    const ids =
-      selectedIds.length > 0
-        ? selectedIds
-        : await fetch("/api/products?size=1&ids=1")
-            .then((r) => r.json())
-            .then((d: { allIds?: number[] }) => d.allIds ?? [])
-    const jobs = ids.flatMap((id) => garments.flatMap((g) => colors.map((c) => ({ id, garment: g, color: c }))))
-    let failed = 0
-    for (let i = 0; i < jobs.length; i++) {
-      setMessage(`正在生成对应颜色的模特图 ${i + 1}/${jobs.length}（已有的会直接复用）…`)
-      const res = await fetch("/api/export/temu/prepare", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(jobs[i]),
-      })
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean }
-      if (!data.ok) failed++
-    }
-    return failed
-  }
-
-  function exportBody(extra: Record<string, unknown> = {}) {
-    return JSON.stringify({
-      ids: selectedIds,
-      garments,
-      colors,
-      ...form,
-      baseWeight: Number(form.baseWeight),
-      weightStep: Number(form.weightStep),
-      ...extra,
-    })
-  }
-
-  // 先问服务器哪些图还没传图床，分批并行上传并显示进度；传完后导出时全是现成链接，几秒就能打包。
-  async function uploadPending() {
-    const plan = await fetch("/api/export/temu", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: exportBody({ plan: true }),
-    })
-      .then((r) => r.json())
-      .catch(() => ({}) as { pending?: string[] })
-    const pending: string[] = Array.isArray(plan.pending) ? plan.pending : []
-    if (pending.length === 0) return
-    const batches: string[][] = []
-    for (let i = 0; i < pending.length; i += 8) batches.push(pending.slice(i, i + 8))
-    let done = 0
-    let next = 0
-    const worker = async () => {
-      for (let i = next++; i < batches.length; i = next++) {
-        const res = await fetch("/api/export/temu/publish", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ rels: batches[i] }),
-        })
-        const data = (await res.json().catch(() => ({}))) as { failed?: { reason: string }[] }
-        done += batches[i].length - (data.failed?.length ?? batches[i].length)
-        setMessage(`正在上传图片到图床 ${done}/${pending.length}（已传过的不会重复上传）…`)
-      }
-    }
-    setMessage(`正在上传图片到图床 0/${pending.length}（已传过的不会重复上传）…`)
-    await Promise.all(Array.from({ length: Math.min(3, batches.length) }, worker))
-  }
-
-  async function download() {
-    setBusy(true)
-    setMessage(null)
-    try {
-      const failedGen = await prepareImages()
-      await uploadPending()
-      setMessage("正在打包表格和图片…")
-      const res = await fetch("/api/export/temu", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: exportBody(),
-      })
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { error?: string }
-        throw new Error(data.error || "导出失败")
-      }
-      const exported = res.headers.get("x-exported")
-      const listings = res.headers.get("x-listings")
-      const skipped = Number(res.headers.get("x-skipped") || 0)
-      const uploadFailed = Number(res.headers.get("x-upload-failed") || 0)
-      const publicUrls = res.headers.get("x-public-urls") === "1"
-      const localUrls = res.headers.get("x-local-urls") === "1"
-      const blob = await res.blob()
-      const a = document.createElement("a")
-      a.href = URL.createObjectURL(blob)
-      a.download = `temu-upload-${new Date().toISOString().slice(0, 10)}.zip`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      URL.revokeObjectURL(a.href)
-      setMessage(
-        `已导出 ${exported} 个商品 / ${listings} 个款式${skipped ? `，${skipped} 个款式没有对应颜色的模特图已跳过` : ""}` +
-          `${failedGen ? `，${failedGen} 张模特图生成失败` : ""}` +
-          `${publicUrls ? (uploadFailed ? `；${uploadFailed} 张图片没能传到公网` : "；表格里的图片都是图床链接，妙手可直接读取") : ""}` +
-          `${localUrls ? "；注意：还没填图床令牌，表格里的图片是本机地址，妙手读不到。请到「分机与安装」页填入聚合图床令牌后重新导出" : ""}`,
-      )
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "导出失败")
-    } finally {
-      setBusy(false)
-    }
-  }
+  const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
 
   return (
     <div className="flex flex-col gap-3">
-      <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        导出 TEMU 表格
+      <Button size="sm" variant="outline" aria-expanded={open} onClick={() => patchExport({ open: !open })}>
+        导出 TEMU 表格{busy ? "（进行中）" : ""}
       </Button>
       {open && (
         <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
@@ -166,7 +63,11 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
                   key={g.id}
                   className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs has-[:checked]:border-primary has-[:checked]:bg-primary/10"
                 >
-                  <input type="checkbox" checked={garments.includes(g.id)} onChange={() => toggle(garments, g.id, setGarments)} />
+                  <input
+                    type="checkbox"
+                    checked={garments.includes(g.id)}
+                    onChange={() => patchExport({ garments: toggle(garments, g.id) })}
+                  />
                   {g.code ? `${g.code} ` : ""}
                   {g.name}
                 </label>
@@ -183,7 +84,11 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
                   key={c.name}
                   className="flex cursor-pointer items-center gap-1.5 rounded-md border border-input px-2 py-1 text-xs has-[:checked]:border-primary has-[:checked]:bg-primary/10"
                 >
-                  <input type="checkbox" checked={colors.includes(c.name)} onChange={() => toggle(colors, c.name, setColors)} />
+                  <input
+                    type="checkbox"
+                    checked={colors.includes(c.name)}
+                    onChange={() => patchExport({ colors: toggle(colors, c.name) })}
+                  />
                   <span aria-hidden className="size-3 rounded-full border border-border" style={{ backgroundColor: c.hex }} />
                   {c.name}
                 </label>
@@ -230,12 +135,13 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
               <input type="checkbox" checked={form.withImages} onChange={(e) => set("withImages", e.target.checked)} />
               同时打包模特图 / 印花图 / 原主图
             </label>
-            <Button size="sm" disabled={busy || total === 0} onClick={download}>
+            <Button size="sm" disabled={busy || total === 0} onClick={() => startTemuExport(selectedIds)}>
               {busy ? "正在导出…" : "下载 zip（表格 + 图片）"}
             </Button>
             {message && (
               <span role="status" className="text-sm text-muted-foreground">
                 {message}
+                {busy && percent !== null ? `（${percent}%）` : ""}
               </span>
             )}
           </div>

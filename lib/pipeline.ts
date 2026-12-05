@@ -5,6 +5,9 @@ import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "
 import { aiPrint, type PrintAiMode } from "./print-ai"
 import { generateTitle } from "./titles"
 
+// 双面款合成图的文件名标记：没有它的是老的单面图。
+const DUAL_TAG = "2s"
+
 function message(e: unknown) {
   return e instanceof Error ? e.message : String(e)
 }
@@ -71,7 +74,7 @@ async function composeColor(id: number, garment: string, color: string, opts: { 
     jpg = await composeOnModel(blank, print)
     usedIds = [blank.id]
   }
-  const rel = await saveFile("model", id, jpg, "jpg")
+  const rel = await saveFile("model", id, jpg, "jpg", garmentOf(garment).dual ? DUAL_TAG : undefined)
   for (const used of usedIds) db().prepare("UPDATE blank_models SET uses = uses + 1 WHERE id = ?").run(used)
   const key = `${garment}:${color}`
   const prev = readImages(getProduct(id)?.model_images ?? null)
@@ -180,7 +183,11 @@ export async function colorModelImage(id: number, garment: string, color: string
   const p = getProduct(id)
   if (!p) return null
   const hit = readImages(p.model_images)[`${garment}:${color}`]
-  if (hit && (await readFileRel(hit).then(() => true, () => false))) return hit
+  if (hit && (await readFileRel(hit).then(() => true, () => false))) {
+    // 双面款的旧图只有一个印花位置（没有右下角的正面小圆图），需要重新合成；只读模式下仍沿用旧图
+    const oldSingleSide = !!garmentOf(garment).dual && !hit.includes(`-${DUAL_TAG}.`)
+    if (!oldSingleSide || !generate || !p.print_image) return hit
+  }
   // 老数据：自动流水线生成的默认主图，只算「短袖T恤 + 黑/白」这一种
   if (garment === DEFAULT_GARMENT && p.model_image && color === toneColor(p.print_tone)) return p.model_image
   if (!generate || !p.print_image) return null

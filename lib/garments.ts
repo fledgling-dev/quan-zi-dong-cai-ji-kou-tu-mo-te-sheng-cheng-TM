@@ -44,6 +44,11 @@ export const GARMENTS: Garment[] = [
     sides: ["front", "back"],
     front: { py: 0.42, pw: 0.3, maxH: 0.3 },
     back: { py: 0.25, pw: 0.4, maxH: 0.4 },
+    dual: {
+      back: { px: 0.5, py: 0.24, pw: 0.5, maxH: 0.4 },
+      front: { px: 0.42, py: 0.38, pw: 0.2, maxH: 0.14 },
+      crop: 0.2,
+    },
   },
   {
     id: "ls-milk",
