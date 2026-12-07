@@ -1,5 +1,5 @@
 import { db, getProduct, getSettings, now, updateProduct, type BlankModel, type Side, type Tone } from "./db"
-import { composeDualOnModels, composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
+import { aiApplier, composeDualOnModels, composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import type { ImageProvider } from "./ai-image"
 import { hashBuffer, readFileRel, removeFileRel, saveFile } from "./files"
 import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
@@ -59,6 +59,8 @@ async function composeColor(
   let blank: BlankModel
   let jpg: Buffer
   let usedIds: number[]
+  // 选了模型就让该模型的 API 真正生成贴好印花的图；没选（provider 为空）才在本机合成。
+  const apply = opts.provider ? aiApplier(opts.provider) : composeOnModel
   if (garmentOf(garment).dual) {
     // 双面款：背面模特放大印花，右下角圆形小图是正面模特 + 小印花；两个面缺哪个就先生成哪个。
     const pick = async (side: Side) =>
@@ -68,7 +70,7 @@ async function composeColor(
     const back = await pick("back")
     const front = await pick("front")
     blank = back
-    jpg = await composeDualOnModels(back, front, print)
+    jpg = await composeDualOnModels(back, front, print, apply)
     usedIds = [back.id, front.id]
   } else {
     const side: Side = opts.chosen
@@ -77,7 +79,7 @@ async function composeColor(
         ? (p.print_side ?? (await runSide(id)))
         : "front"
     blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId) ?? (await generateBlankModel(garment, color, side, "male", opts.provider))
-    jpg = await composeOnModel(blank, print)
+    jpg = await apply(blank, print)
     usedIds = [blank.id]
   }
   const rel = await saveFile("model", id, jpg, "jpg", garmentOf(garment).dual ? DUAL_TAG : undefined)

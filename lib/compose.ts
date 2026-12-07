@@ -320,6 +320,46 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer, spot?:
     .toBuffer()
 }
 
+export type PrintApplier = (blank: BlankModel, printPng: Buffer, spot?: Spot) => Promise<Buffer>
+
+const pct = (v: number) => `${Math.round(clamp01(v) * 100)}%`
+
+// 让所选的 AI 模型真正生成：把空白模特照和印花一起交给它，由模型把印花「穿」到衣服上。
+export function aiApplier(provider: ImageProvider): PrintApplier {
+  return async (blank, printPng, spot) => {
+    const g = garmentOf(blank.garment)
+    const color = colorOf(modelColor(blank))
+    const px = spot?.px ?? blank.px
+    const py = spot?.py ?? blank.py
+    const pw = spot?.pw ?? blank.pw
+    const area = blank.side === "back" ? "upper back" : "chest"
+
+    const base = await sharp(await readFileRel(blank.image))
+      .resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 92 })
+      .toBuffer({ resolveWithObject: true })
+    const art = await sharp(await extractInk(printPng))
+      .resize({ width: 1024, height: 1024, fit: "inside", withoutEnlargement: true })
+      .flatten({ background: "#8a8a8a" })
+      .jpeg({ quality: 94 })
+      .toBuffer()
+
+    const prompt = [
+      `Image 1 is a photo of a model wearing a plain blank ${g.wear.replaceAll("{color}", color.en)} with no print.`,
+      "Image 2 is the print artwork on a flat grey background (the grey is NOT part of the artwork).",
+      `Edit image 1: print the artwork from image 2 onto the ${area} of the garment, horizontally centered at about ${pct(px)} from the left edge of the image, its top edge at about ${pct(py)} from the top, and about ${pct(pw)} of the image width wide.`,
+      "Reproduce the artwork exactly: same shapes, colors, text, spelling and proportions, without cropping, redrawing, restyling or adding anything. It must look like a real screen print, following the fabric folds, lighting and shadows.",
+      "Keep everything else in image 1 completely unchanged: the person, face, pose, garment color and cut, background, lighting and framing. Add no other logo, text or decoration. Output the same 3:4 portrait composition.",
+    ].join(" ")
+
+    const { image } = await generateImageBuffer({ prompt, images: [base.data, art], aspect: "3:4", kind: "AI 模特图贴印花", provider })
+    return sharp(image)
+      .resize({ width: base.info.width, height: base.info.height, fit: "cover" })
+      .jpeg({ quality: 93 })
+      .toBuffer()
+  }
+}
+
 // 双面合成里这个模特的印花位置：模特库里单独调过就用调过的，否则用款式默认值。
 function dualSpot(model: BlankModel, fallback: Spot): Spot {
   return {
@@ -332,12 +372,17 @@ function dualSpot(model: BlankModel, fallback: Spot): Spot {
 
 // Double-sided layout: the back model carries the big print, and a round inset at the bottom-right shows the
 // front model of the same tee with the small chest print.
-export async function composeDualOnModels(back: BlankModel, front: BlankModel, printPng: Buffer): Promise<Buffer> {
+export async function composeDualOnModels(
+  back: BlankModel,
+  front: BlankModel,
+  printPng: Buffer,
+  apply: PrintApplier = composeOnModel,
+): Promise<Buffer> {
   const dual = garmentOf(back.garment).dual
-  if (!dual) return composeOnModel(back, printPng)
+  if (!dual) return apply(back, printPng)
 
-  const big = await composeOnModel(back, printPng, dualSpot(back, dual.back))
-  const small = await composeOnModel(front, printPng, dualSpot(front, dual.front))
+  const big = await apply(back, printPng, dualSpot(back, dual.back))
+  const small = await apply(front, printPng, dualSpot(front, dual.front))
   const bigMeta = await sharp(big).metadata()
   const smallMeta = await sharp(small).metadata()
   const W = bigMeta.width ?? 768
