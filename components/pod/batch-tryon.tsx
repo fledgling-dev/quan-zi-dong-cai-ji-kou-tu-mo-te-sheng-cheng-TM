@@ -85,7 +85,7 @@ export function BatchTryOn({
           {open ? "收起" : "选款式和颜色"}
         </Button>
         {targets.length > 0 && <span className="text-xs text-muted-foreground">已勾选 {targets.length} 个款式颜色</span>}
-        <ImageProviderSelect className="h-8 text-xs" />
+        <ImageProviderSelect local className="h-8 text-xs" />
         <Button size="sm" disabled={running || targets.length === 0 || total === 0} onClick={start}>
           {running ? "批量生成中…" : "批量生成试穿图"}
         </Button>

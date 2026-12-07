@@ -404,7 +404,7 @@ export function ProductCard({
         <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("title", { lang: p.lang })}>
           {busy === "title" ? "生成中…" : "生成标题"}
         </Button>
-        <ImageProviderSelect className="h-8 text-xs" />
+        <ImageProviderSelect local className="h-8 text-xs" />
         <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("model", { modelId: p.model_id })}>
           {busy === "model" ? "合成中…" : "生成模特图"}
         </Button>
