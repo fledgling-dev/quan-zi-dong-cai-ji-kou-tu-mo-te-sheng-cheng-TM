@@ -18,7 +18,7 @@ type Snapshot = {
 }
 
 const inputCls = "h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-const yuan = (v: number) => `¥${v.toFixed(v < 1 ? 3 : 2)}`
+const yuan = (v: number) => `¥${v.toFixed(Math.abs(v) > 0 && Math.abs(v) < 0.001 ? 6 : Math.abs(v) < 1 ? 3 : 2)}`
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -209,6 +209,10 @@ export function AiProvidersPanel() {
           {priceField("qwenIn", "千问：每张参考图")}
           {priceField("seedream", "Seedream：每张")}
           {priceField("volc", "火山抠图：每次")}
+          {priceField("qwenTitleIn", "千问标题：每百万输入 token")}
+          {priceField("qwenTitleOut", "千问标题：每百万输出 token")}
+          {priceField("arkTitleIn", "豆包标题：每百万输入 token")}
+          {priceField("arkTitleOut", "豆包标题：每百万输出 token")}
         </div>
       </details>
 
@@ -233,7 +237,11 @@ export function AiProvidersPanel() {
                   <td>{r.kind}</td>
                   <td className="max-w-40 truncate" title={r.model}>{r.model}</td>
                   <td className={`text-right tabular-nums ${r.ok ? "" : "text-red-700"}`} title={r.note}>
-                    {r.ok ? (r.provider === "google" ? "—" : yuan(r.cost)) : "失败"}
+                    {r.ok
+                      ? r.provider === "google" || r.note.includes("未设置标题单价") || r.note.includes("用量不完整")
+                        ? "—"
+                        : yuan(r.cost)
+                      : "失败"}
                   </td>
                 </tr>
               ))}

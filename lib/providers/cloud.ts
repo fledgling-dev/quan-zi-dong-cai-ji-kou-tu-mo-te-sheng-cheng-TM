@@ -1,6 +1,7 @@
 import crypto from "node:crypto"
 import sharp from "../sharp-lazy"
 import { getSetting } from "../db"
+import { getPrices, recordUsage } from "../ai-usage"
 
 // 千问、豆包、火山都是国内服务，一律直连本机网络，不走 Google 用的那个代理。
 
@@ -83,16 +84,37 @@ export async function cloudTitle(
     { type: "text", text: prompt },
     ...(image ? [{ type: "image_url", image_url: { url: dataUrl(image) } }] : []),
   ]
-  const { res, json } = await postJson(label, url, { authorization: `Bearer ${key}` }, JSON.stringify({
-    model,
-    messages: [{ role: "system", content: system }, { role: "user", content }],
-    ...(isQwen ? {} : { thinking: { type: "disabled" } }),
-  }), 60000)
-  if (isQwen && res.status === 404) {
-    throw new Error(`百炼标题模型 ${model} 不可用：请确认 API Key 和服务地址属于同一地区，并检查工作空间是否可调用此模型。`)
+  let response
+  try {
+    response = await postJson(label, url, { authorization: `Bearer ${key}` }, JSON.stringify({
+      model,
+      messages: [{ role: "system", content: system }, { role: "user", content }],
+      ...(isQwen ? {} : { thinking: { type: "disabled" } }),
+    }), 60000)
+    const { res, json } = response
+    if (isQwen && res.status === 404) {
+      throw new Error(`百炼标题模型 ${model} 不可用：请确认 API Key 和服务地址属于同一地区，并检查工作空间是否可调用此模型。`)
+    }
+    if (!res.ok || json?.error || json?.code) throw cloudError(label, res.status, json)
+  } catch (e) {
+    recordUsage({ provider, model, kind: "生成标题", cost: 0, ok: false, note: e instanceof Error ? e.message : String(e) })
+    throw e
   }
-  if (!res.ok || json?.error || json?.code) throw cloudError(label, res.status, json)
-  const out = json as { choices?: { message?: { content?: string } }[] } | null
+  const out = response.json as {
+    model?: string
+    choices?: { message?: { content?: string } }[]
+    usage?: { prompt_tokens?: number; completion_tokens?: number }
+  } | null
+  const prices = getPrices()
+  const inRate = isQwen ? prices.qwenTitleIn : prices.arkTitleIn
+  const outRate = isQwen ? prices.qwenTitleOut : prices.arkTitleOut
+  const input = out?.usage?.prompt_tokens
+  const output = out?.usage?.completion_tokens
+  const hasUsage = Number.isSafeInteger(input) && Number.isSafeInteger(output) && (input ?? -1) >= 0 && (output ?? -1) >= 0
+  const cost = hasUsage ? ((input ?? 0) * inRate + (output ?? 0) * outRate) / 1_000_000 : 0
+  const estimateNote = !hasUsage ? "（用量不完整，未估算）" : !inRate && !outRate ? "（未设置标题单价）" : ""
+  const note = `输入 ${input ?? "未知"} / 输出 ${output ?? "未知"} token${estimateNote}`
+  recordUsage({ provider, model: out?.model || model, kind: "生成标题", cost, note })
   const value = out?.choices?.[0]?.message?.content
   if (typeof value !== "string" || !value.trim()) throw new Error(`${label}没有返回标题内容`)
   return value

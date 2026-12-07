@@ -11,15 +11,22 @@ export const PROVIDER_LABEL: Record<AiProvider, string> = {
   volc: "火山抠图",
 }
 
-// 单价都是用户可改的估算值：平台接口不返回金额，只返回张数，所以这里按「张数 x 单价」累计。
+// 单价由用户设置，按接口返回的图片张数或 token 用量估算。
 export type Prices = {
   qwenOut: number
   qwenIn: number
   seedream: number
   volc: number
+  qwenTitleIn: number
+  qwenTitleOut: number
+  arkTitleIn: number
+  arkTitleOut: number
 }
 
-export const DEFAULT_PRICES: Prices = { qwenOut: 0.18, qwenIn: 0.02, seedream: 0.259, volc: 0.04 }
+export const DEFAULT_PRICES: Prices = {
+  qwenOut: 0.18, qwenIn: 0.02, seedream: 0.259, volc: 0.04,
+  qwenTitleIn: 0, qwenTitleOut: 0, arkTitleIn: 0, arkTitleOut: 0,
+}
 
 export function getPrices(): Prices {
   let saved: Partial<Prices> = {}
@@ -29,7 +36,11 @@ export function getPrices(): Prices {
     saved = {}
   }
   const pick = (k: keyof Prices) => (Number.isFinite(saved[k]) && (saved[k] as number) >= 0 ? (saved[k] as number) : DEFAULT_PRICES[k])
-  return { qwenOut: pick("qwenOut"), qwenIn: pick("qwenIn"), seedream: pick("seedream"), volc: pick("volc") }
+  return {
+    qwenOut: pick("qwenOut"), qwenIn: pick("qwenIn"), seedream: pick("seedream"), volc: pick("volc"),
+    qwenTitleIn: pick("qwenTitleIn"), qwenTitleOut: pick("qwenTitleOut"),
+    arkTitleIn: pick("arkTitleIn"), arkTitleOut: pick("arkTitleOut"),
+  }
 }
 
 export function setPrices(patch: Partial<Prices>) {
@@ -60,7 +71,7 @@ function table() {
 }
 
 export function recordUsage(e: { provider: AiProvider; model: string; kind: string; cost: number; ok?: boolean; note?: string }): number {
-  const cost = e.ok === false ? 0 : Math.round(e.cost * 10000) / 10000
+  const cost = e.ok === false ? 0 : round(e.cost)
   table()
     .prepare("INSERT INTO ai_usage (provider, model, kind, cost, ok, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
     .run(e.provider, e.model, e.kind, cost, e.ok === false ? 0 : 1, (e.note ?? "").slice(0, 200), now())
@@ -153,4 +164,4 @@ export function usageSummary(): UsageSummary {
   }
 }
 
-const round = (v: number) => Math.round(v * 10000) / 10000
+const round = (v: number) => Math.round(v * 1000000) / 1000000

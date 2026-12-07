@@ -3,6 +3,7 @@ import { z } from "zod"
 import sharp from "./sharp-lazy"
 import { imageProvider, type ImageProvider } from "./ai-image"
 import { explainAiError, textModel } from "./ai-model"
+import { recordUsage } from "./ai-usage"
 import { readFileRel } from "./files"
 import { cloudTitle } from "./providers/cloud"
 import type { Product } from "./db"
@@ -66,15 +67,25 @@ ${bankAsText(bank)}
       { type: "text", text: prompt },
     ]
     if (image) content.push({ type: "image", image })
+    let modelId = "Gemini"
     try {
-      ;({ output } = await generateText({
-        model: textModel(),
+      const model = textModel()
+      modelId = typeof model === "string" ? model : model.modelId
+      const result = await generateText({
+        model,
         system,
         messages: [{ role: "user", content }],
         output: Output.object({ schema: titleSchema }),
-      }))
+      })
+      output = result.output
+      recordUsage({
+        provider, model: modelId, kind: "生成标题", cost: 0,
+        note: `输入 ${result.totalUsage.inputTokens ?? "未知"} / 输出 ${result.totalUsage.outputTokens ?? "未知"} token（费用见 Google 账单）`,
+      })
     } catch (e) {
-      throw explainAiError(e)
+      const err = explainAiError(e)
+      recordUsage({ provider, model: modelId, kind: "生成标题", cost: 0, ok: false, note: err.message })
+      throw err
     }
   } else {
     const format = '只返回 JSON 对象，包含 design（中文印花描述）、title（目标语种标题）、titleZh（中文参考译文）、keywords（字符串数组）。'
