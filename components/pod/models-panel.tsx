@@ -5,7 +5,9 @@ import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
 import { COLORS, GARMENTS, garmentOf, modelColor } from "@/lib/garments"
 import { AiProvidersPanel } from "./ai-providers-panel"
-import { call, fileUrl } from "./api"
+import { call, fileUrl, useCustomGarments } from "./api"
+import { CustomGarmentForm } from "./custom-garment-form"
+import { currentProviderChoice, ImageProviderSelect } from "./image-provider-select"
 
 const inputCls = "h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
 
@@ -13,6 +15,11 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
   const [px, setPx] = useState(m.px)
   const [py, setPy] = useState(m.py)
   const [pw, setPw] = useState(m.pw)
+  const dual = garmentOf(m.garment).dual
+  const dualDefault = dual?.[m.side === "back" ? "back" : "front"]
+  const [dpx, setDpx] = useState(m.dpx ?? dualDefault?.px ?? 0.5)
+  const [dpy, setDpy] = useState(m.dpy ?? dualDefault?.py ?? 0.3)
+  const [dpw, setDpw] = useState(m.dpw ?? dualDefault?.pw ?? 0.3)
   const [name, setName] = useState(m.name)
   const [note, setNote] = useState(m.note)
   const [tryOn, setTryOn] = useState<string | null>(null)
@@ -30,7 +37,7 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
         const res = await fetch("/api/models/preview", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ modelId: m.id, productId: previewProduct, px, py, pw }),
+          body: JSON.stringify({ modelId: m.id, productId: previewProduct, px, py, pw, ...(dual ? { dpx, dpy, dpw } : {}) }),
           signal: ctl.signal,
         })
         if (res.ok) setTryOn(URL.createObjectURL(await res.blob()))
@@ -42,10 +49,11 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
       clearTimeout(t)
       ctl.abort()
     }
-  }, [previewProduct, m.id, px, py, pw])
+  }, [previewProduct, m.id, px, py, pw, dual, dpx, dpy, dpw])
 
   const patch = (body: Record<string, unknown>) => call("/api/models", "PATCH", { id: m.id, ...body }).then(onChange)
   const savePos = () => patch({ px, py, pw })
+  const saveDual = () => patch({ dpx, dpy, dpw })
   const toneLabel = `${modelColor(m)}${garmentOf(m.garment).name}${m.side === "back" ? "背面" : "正面"}`
 
   return (
@@ -116,6 +124,26 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
           <input type="range" min={min} max={max} step={0.005} value={value} onChange={(e) => set(Number(e.target.value))} onPointerUp={savePos} onKeyUp={savePos} className="w-full" />
         </label>
       ))}
+      {dual && (
+        <fieldset className="flex flex-col gap-2 rounded-md border border-dashed border-border p-2">
+          <legend className="px-1 text-xs font-medium">双面款印花位置（{m.side === "back" ? "背面大图" : "正面小圆图"}）</legend>
+          {(
+            [
+              ["水平位置", dpx, setDpx, 0.2, 0.8],
+              ["印花顶部", dpy, setDpy, 0.05, 0.7],
+              ["印花宽度", dpw, setDpw, 0.05, 0.7],
+            ] as const
+          ).map(([label, value, set, min, max]) => (
+            <label key={label} className="flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="w-14 shrink-0">{label}</span>
+              <input type="range" min={min} max={max} step={0.005} value={value} onChange={(e) => set(Number(e.target.value))} onPointerUp={saveDual} onKeyUp={saveDual} className="w-full" />
+            </label>
+          ))}
+          <Button size="sm" variant="ghost" className="self-start" disabled={m.dpx == null && m.dpy == null && m.dpw == null} onClick={() => patch({ resetDual: true })}>
+            恢复双面默认位置
+          </Button>
+        </fieldset>
+      )}
       <Button
         size="sm"
         variant="outline"
@@ -125,7 +153,7 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
           if (!previewProduct) return
           setSettling(true)
           try {
-            await call(`/api/products/${previewProduct}/run`, "POST", { step: "model", modelId: m.id })
+            await call(`/api/products/${previewProduct}/run`, "POST", { step: "model", modelId: m.id, provider: currentProviderChoice() })
             setSaved(true)
             setTimeout(() => setSaved(false), 2500)
             onChange()
@@ -159,6 +187,7 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
 }
 
 export function ModelsPanel({ models, products, onChange }: { models: BlankModel[]; products: Product[]; onChange: () => void }) {
+  const { custom, refresh: refreshGarments } = useCustomGarments()
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [info, setInfo] = useState<string | null>(null)
@@ -194,7 +223,7 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
 
   const generate = (side: "front" | "back") =>
     run(`gen-${side}`, async () => {
-      await call("/api/models", "POST", { garment: genGarment, color: genColor, side, gender: genGender })
+      await call("/api/models", "POST", { garment: genGarment, color: genColor, side, gender: genGender, provider: currentProviderChoice() })
       setGarmentFilter(genGarment)
       setColorFilter(genColor)
       setSideFilter("all")
@@ -264,6 +293,7 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
           <option value="male">男模特</option>
           <option value="female">女模特</option>
         </select>
+        <ImageProviderSelect />
         {(
           [
             ["front", "AI 生成正面", true],
@@ -303,6 +333,8 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
           导出模特库
         </Button>
       </div>
+
+      <CustomGarmentForm custom={custom} onChanged={() => refreshGarments()} onCreated={setGenGarment} />
 
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <select aria-label="按款式筛选" className="h-9 rounded-md border border-input bg-background px-2 text-sm" value={garmentFilter} onChange={(e) => setGarmentFilter(e.target.value)}>
@@ -373,7 +405,7 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
       ) : (
         <div className="grid grid-cols-2 gap-4 md:grid-cols-3 xl:grid-cols-5">
           {shown.map((m) => (
-            <ModelItem key={`${m.id}-${m.px}-${m.py}-${m.pw}-${m.garment}-${m.color}-${m.side}-${m.enabled}`} m={m} previewProduct={previewProduct} onChange={onChange} />
+            <ModelItem key={`${m.id}-${m.px}-${m.py}-${m.pw}-${m.dpx}-${m.dpy}-${m.dpw}-${m.garment}-${m.color}-${m.side}-${m.enabled}`} m={m} previewProduct={previewProduct} onChange={onChange} />
           ))}
         </div>
       )}

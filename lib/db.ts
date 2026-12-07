@@ -3,6 +3,7 @@ import fs from "node:fs"
 import crypto from "node:crypto"
 import { DATA_DIR, DB_PATH } from "./config"
 import { filesDir } from "./storage"
+import { setCustomGarments, type CustomGarmentSpec } from "./garments"
 
 export type Tone = "black" | "white"
 export type Side = "front" | "back"
@@ -53,6 +54,10 @@ export type BlankModel = {
   px: number
   py: number
   pw: number
+  // 双面款合成图里的印花位置（背面=大印花，正面=右下角小印花），为空时用款式默认值
+  dpx: number | null
+  dpy: number | null
+  dpw: number | null
   uses: number
   name: string
   note: string
@@ -191,7 +196,7 @@ function open(): DatabaseSync {
   } catch {
     // column already exists
   }
-  for (const col of ["garment TEXT NOT NULL DEFAULT 'tee'", "color TEXT NOT NULL DEFAULT ''"]) {
+  for (const col of ["garment TEXT NOT NULL DEFAULT 'tee'", "color TEXT NOT NULL DEFAULT ''", "dpx REAL", "dpy REAL", "dpw REAL"]) {
     try {
       db.exec(`ALTER TABLE blank_models ADD COLUMN ${col}`)
     } catch {
@@ -248,7 +253,16 @@ function open(): DatabaseSync {
 }
 
 export function db(): DatabaseSync {
-  if (!globalForDb.__podDb) globalForDb.__podDb = open()
+  if (!globalForDb.__podDb) {
+    const opened = open()
+    globalForDb.__podDb = opened
+    try {
+      const row = opened.prepare("SELECT value FROM settings WHERE key = 'customGarments'").get() as { value: string } | undefined
+      if (row) setCustomGarments(JSON.parse(row.value) as CustomGarmentSpec[])
+    } catch {
+      // 自定义类型数据损坏时忽略，只用内置款式
+    }
+  }
   return globalForDb.__podDb
 }
 

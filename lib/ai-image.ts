@@ -9,6 +9,11 @@ export type Aspect = "1:1" | "3:4"
 
 export const IMAGE_PROVIDERS: ImageProvider[] = ["google", "qwen", "seedream"]
 
+// 接口传入的模型名只认这三个，其他值（含空）都当作「跟随当前设置」。
+export function parseImageProvider(v: unknown): ImageProvider | undefined {
+  return IMAGE_PROVIDERS.find((p) => p === v)
+}
+
 export function imageProvider(): ImageProvider {
   const v = getSetting("imageProvider", "google")
   return v === "qwen" || v === "seedream" ? v : "google"

@@ -1,5 +1,6 @@
+import useSWR from "swr"
 import type { BlankModel, Device, Product, Settings } from "@/lib/db"
-import { garmentOf, modelColor } from "@/lib/garments"
+import { garmentOf, modelColor, setCustomGarments, type CustomGarmentSpec } from "@/lib/garments"
 
 export type Overview = {
   products: Product[]
@@ -45,6 +46,13 @@ export const LANGS = [
 ]
 
 export const fetcher = (url: string) => fetch(url).then((r) => r.json())
+
+// 把服务器上保存的自定义款式同步进浏览器里的款式列表，必须在用到款式的组件之前（父级）调用。
+export function useCustomGarments() {
+  const { data, mutate } = useSWR<{ custom: CustomGarmentSpec[] }>("/api/garments", fetcher)
+  if (data?.custom) setCustomGarments(data.custom)
+  return { custom: data?.custom ?? [], refresh: mutate }
+}
 
 export const fileUrl = (rel: string | null) => (rel ? `/api/files/${rel}` : null)
 

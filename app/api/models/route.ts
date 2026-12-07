@@ -2,13 +2,20 @@ import { NextResponse } from "next/server"
 import { db } from "@/lib/db"
 import { generateBlankModel } from "@/lib/compose"
 import { syncBlankModels } from "@/lib/qualify"
-import { COLOR_NAMES, GARMENTS, colorOf, garmentOf } from "@/lib/garments"
+import { parseImageProvider } from "@/lib/ai-image"
+import { COLOR_NAMES, colorOf, garmentOf, hasGarment } from "@/lib/garments"
 
 export const maxDuration = 300
 
 // Generates one blank (print-free) male model wearing a black or white tee into the shared model library.
 export async function POST(req: Request) {
-  const body = (await req.json()) as { garment?: string; color?: string; side?: "front" | "back"; gender?: "male" | "female" }
+  const body = (await req.json()) as {
+    garment?: string
+    color?: string
+    side?: "front" | "back"
+    gender?: "male" | "female"
+    provider?: string
+  }
   if (!body.color || !COLOR_NAMES.includes(body.color)) {
     return NextResponse.json({ error: "颜色不在可选范围内" }, { status: 400 })
   }
@@ -18,6 +25,7 @@ export async function POST(req: Request) {
       body.color,
       body.side === "back" ? "back" : "front",
       body.gender === "female" ? "female" : "male",
+      parseImageProvider(body.provider),
     )
     await syncBlankModels(true).catch(() => {})
     return NextResponse.json({ ok: true, model })
@@ -33,6 +41,10 @@ export async function PATCH(req: Request) {
     px?: number
     py?: number
     pw?: number
+    dpx?: number
+    dpy?: number
+    dpw?: number
+    resetDual?: boolean
     name?: string
     note?: string
     enabled?: boolean
@@ -53,7 +65,11 @@ export async function PATCH(req: Request) {
     sets.push("color = ?", "tone = ?")
     args.push(body.color, colorOf(body.color).dark ? "black" : "white")
   }
-  if (typeof body.garment === "string" && GARMENTS.some((g) => g.id === body.garment)) (sets.push("garment = ?"), args.push(body.garment))
+  if (typeof body.garment === "string" && hasGarment(body.garment)) (sets.push("garment = ?"), args.push(body.garment))
+  if (body.resetDual) sets.push("dpx = NULL", "dpy = NULL", "dpw = NULL")
+  if (body.dpx !== undefined) (sets.push("dpx = ?"), args.push(clamp(body.dpx, 0.2, 0.8)))
+  if (body.dpy !== undefined) (sets.push("dpy = ?"), args.push(clamp(body.dpy, 0.05, 0.7)))
+  if (body.dpw !== undefined) (sets.push("dpw = ?"), args.push(clamp(body.dpw, 0.05, 0.7)))
   if (body.side === "front" || body.side === "back") (sets.push("side = ?"), args.push(body.side))
   if (sets.length) db().prepare(`UPDATE blank_models SET ${sets.join(", ")} WHERE id = ?`).run(...args, body.id)
   return NextResponse.json({ ok: true })

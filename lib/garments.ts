@@ -19,12 +19,16 @@ export type Garment = {
   // 双面款：试穿主图以背面模特的大印花为主，右下角叠一张正面模特的圆形小图（也带印花）。
   // crop：圆形小图从正面模特图顶部往下裁掉的比例（去掉头部），只留躯干。
   dual?: { back: Spot; front: Spot; crop: number }
+  // 用户在模特库里自己添加的类型
+  custom?: boolean
 }
 
 export type Spot = { px?: number; py: number; pw: number; maxH: number }
 
+// 用户自定义类型只存这几个字段，落点用通用的 T 恤默认值。
+export type CustomGarmentSpec = { id: string; name: string; wear: string; sides: Side[] }
 
-export const GARMENTS: Garment[] = [
+const BUILTIN_GARMENTS: Garment[] = [
   {
     id: "tee",
     code: "",
@@ -96,6 +100,16 @@ export const GARMENTS: Garment[] = [
     },
   },
   {
+    id: "tee-washed",
+    code: "",
+    name: "男士水洗T恤",
+    area: "",
+    wear: "a vintage acid-washed heavy cotton short-sleeve crew-neck T-shirt in faded {color}, relaxed regular fit, ribbed crew neck, mottled stone-washed texture with soft faded patches and slightly distressed hem",
+    sides: ["front", "back"],
+    front: { py: 0.4, pw: 0.34, maxH: 0.34 },
+    back: { py: 0.24, pw: 0.44, maxH: 0.44 },
+  },
+  {
     id: "tee-wash",
     code: "红标",
     name: "红标复古水洗落肩短袖T恤",
@@ -133,9 +147,63 @@ export const GARMENTS: Garment[] = [
 
 export const DEFAULT_GARMENT = "tee"
 
+// 自定义类型的列表放在 globalThis 上：Next 会把不同接口打成各自的模块副本，靠版本号让每个副本都能同步到最新列表。
+const shared = globalThis as unknown as { __podCustomGarments?: { version: number; list: CustomGarmentSpec[] } }
+const registry = () => (shared.__podCustomGarments ??= { version: 0, list: [] })
+
+function buildCustom(spec: CustomGarmentSpec): Garment {
+  return {
+    id: spec.id,
+    code: "",
+    name: spec.name,
+    area: "",
+    wear: spec.wear || `a plain {color} ${spec.name}`,
+    sides: spec.sides.length ? spec.sides : ["front", "back"],
+    front: { py: 0.4, pw: 0.34, maxH: 0.34 },
+    back: { py: 0.25, pw: 0.42, maxH: 0.42 },
+    custom: true,
+  }
+}
+
+export const GARMENTS: Garment[] = [...BUILTIN_GARMENTS]
+
+let seenVersion = -1
+function sync() {
+  const { version, list } = registry()
+  if (seenVersion === version) return
+  seenVersion = version
+  GARMENTS.length = BUILTIN_GARMENTS.length
+  GARMENTS.push(...list.filter((s) => !BUILTIN_GARMENTS.some((b) => b.id === s.id)).map(buildCustom))
+}
+
+export function setCustomGarments(list: CustomGarmentSpec[]) {
+  const reg = registry()
+  if (JSON.stringify(reg.list) !== JSON.stringify(list)) {
+    reg.list = list
+    reg.version++
+  }
+  sync()
+}
+
+export function customGarmentSpecs(): CustomGarmentSpec[] {
+  return registry().list
+}
+
+export function allGarments(): Garment[] {
+  sync()
+  return GARMENTS
+}
+
+export function hasGarment(id: string | null | undefined): boolean {
+  return allGarments().some((g) => g.id === id)
+}
+
 export function garmentOf(id: string | null | undefined): Garment {
+  sync()
   return GARMENTS.find((g) => g.id === id) ?? GARMENTS[0]
 }
+
+sync()
 
 export type PodColor = { name: string; en: string; hex: string; dark: boolean }
 
