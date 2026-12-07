@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
 import { GARMENTS, garmentOf, modelColor } from "@/lib/garments"
+import { currentProviderChoice, ImageProviderSelect } from "./image-provider-select"
 import { call, fileUrl, LANGS } from "./api"
 import { ImageLightbox, type LightboxImage } from "./image-lightbox"
 import { readTargets, StyleColorPicker } from "./style-color-picker"
@@ -138,7 +139,7 @@ export function ProductCard({
     setBusy(step)
     setError(null)
     try {
-      await call(`/api/products/${p.id}/run`, "POST", { step, ...extra })
+      await call(`/api/products/${p.id}/run`, "POST", { step, provider: currentProviderChoice(), ...extra })
     } catch (e) {
       setError(e instanceof Error ? e.message : "处理失败")
     } finally {
@@ -403,6 +404,7 @@ export function ProductCard({
         <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("title", { lang: p.lang })}>
           {busy === "title" ? "生成中…" : "生成标题"}
         </Button>
+        <ImageProviderSelect className="h-8 text-xs" />
         <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("model", { modelId: p.model_id })}>
           {busy === "model" ? "合成中…" : "生成模特图"}
         </Button>

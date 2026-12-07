@@ -1,5 +1,6 @@
 import { db, getProduct, getSettings, now, updateProduct, type BlankModel, type Side, type Tone } from "./db"
 import { composeDualOnModels, composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
+import type { ImageProvider } from "./ai-image"
 import { hashBuffer, readFileRel, removeFileRel, saveFile } from "./files"
 import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
 import { aiPrint, type PrintAiMode } from "./print-ai"
@@ -46,7 +47,12 @@ function chosenModel(modelId: number | null | undefined): BlankModel | undefined
   return db().prepare("SELECT * FROM blank_models WHERE id = ?").get(modelId) as BlankModel | undefined
 }
 
-async function composeColor(id: number, garment: string, color: string, opts: { modelId?: number | null; chosen?: BlankModel } = {}) {
+async function composeColor(
+  id: number,
+  garment: string,
+  color: string,
+  opts: { modelId?: number | null; chosen?: BlankModel; provider?: ImageProvider } = {},
+) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   const print = await readFileRel(p.print_image)
@@ -58,7 +64,7 @@ async function composeColor(id: number, garment: string, color: string, opts: { 
     const pick = async (side: Side) =>
       (opts.chosen?.side === side ? opts.chosen : undefined) ??
       pickBlankModel(garment, color, side, opts.modelId) ??
-      (await generateBlankModel(garment, color, side))
+      (await generateBlankModel(garment, color, side, "male", opts.provider))
     const back = await pick("back")
     const front = await pick("front")
     blank = back
@@ -70,7 +76,7 @@ async function composeColor(id: number, garment: string, color: string, opts: { 
       : (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front")
         ? (p.print_side ?? (await runSide(id)))
         : "front"
-    blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId) ?? (await generateBlankModel(garment, color, side))
+    blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId) ?? (await generateBlankModel(garment, color, side, "male", opts.provider))
     jpg = await composeOnModel(blank, print)
     usedIds = [blank.id]
   }
@@ -95,13 +101,13 @@ function dropUnused(id: number, rels: (string | null | undefined)[]) {
   for (const rel of new Set(rels)) if (rel && !used.has(rel)) void removeFileRel(rel)
 }
 
-export async function runModel(id: number, opts: { modelId?: number | null } = {}) {
+export async function runModel(id: number, opts: { modelId?: number | null; provider?: ImageProvider } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   // 指定了模特就严格按它的款式、颜色、正反面合成；没指定才按印花深浅自动选黑/白短袖
   const chosen = chosenModel(opts.modelId)
   if (chosen) {
-    const { rel, blankId, replaced } = await composeColor(id, chosen.garment, modelColor(chosen), { chosen })
+    const { rel, blankId, replaced } = await composeColor(id, chosen.garment, modelColor(chosen), { chosen, provider: opts.provider })
     updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
     dropUnused(id, [replaced, p.model_image])
     return
@@ -130,7 +136,7 @@ export function parseTargets(raw: string | null | undefined): Target[] {
 }
 
 // 同一个印花一次穿到多个款式+颜色的模特上；第一个成功的做产品主图，其余存进 model_images 供导出表格按颜色取图。
-export async function runModels(id: number, targets: Target[]) {
+export async function runModels(id: number, targets: Target[], opts: { provider?: ImageProvider } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   const seen = new Set<string>()
@@ -155,7 +161,7 @@ export async function runModels(id: number, targets: Target[]) {
     if (seen.has(key)) continue
     seen.add(key)
     try {
-      const { rel, blankId, replaced } = await composeColor(id, garment, color, chosen ? { chosen } : {})
+      const { rel, blankId, replaced } = await composeColor(id, garment, color, { chosen, provider: opts.provider })
       replacedFiles.push(replaced)
       if (!main) {
         updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })

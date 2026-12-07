@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
+import { parseImageProvider } from "@/lib/ai-image"
 import { getProduct, updateProduct } from "@/lib/db"
 import { qualifyProduct } from "@/lib/qualify"
 import { createRemixProduct, parseTargets, runModel, runModels, runPrintAi, runTitle, runTone } from "@/lib/pipeline"
@@ -19,7 +20,9 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     modelIds?: number[]
     targets?: string[]
     instruction?: string
+    provider?: string
   }
+  const provider = parseImageProvider(body.provider)
 
   try {
     if (body.step === "print-remix-new") {
@@ -36,18 +39,18 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     } else if (body.step === "title") {
       await runTitle(id, body.lang)
     } else if (body.step === "model") {
-      await runModel(id, { modelId: body.modelId })
+      await runModel(id, { modelId: body.modelId, provider })
     } else if (body.step === "models") {
       const targets = parseTargets(JSON.stringify([...(body.targets ?? []), ...(body.modelIds ?? [])]))
       if (!targets.length) throw new Error("请至少选一个款式颜色")
       updateProduct(id, { target_models: JSON.stringify(targets) })
-      await runModels(id, targets)
+      await runModels(id, targets, { provider })
     } else if (body.step === "print-repair" || body.step === "print-remix") {
       await runPrintAi(id, body.step === "print-repair" ? "repair" : "remix", { lang: body.lang })
     } else if (body.step === "all") {
       await runTone(id)
       await runTitle(id, body.lang)
-      await runModel(id, { modelId: body.modelId })
+      await runModel(id, { modelId: body.modelId, provider })
     }
     return NextResponse.json({ ok: true })
   } catch (e) {

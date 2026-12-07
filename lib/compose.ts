@@ -1,7 +1,7 @@
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import sharp from "./sharp-lazy"
-import { generateImageBuffer } from "./ai-image"
+import { generateImageBuffer, type ImageProvider } from "./ai-image"
 import { textModel } from "./ai-model"
 import { db, listBlankModels, now, type BlankModel, type Side, type Tone } from "./db"
 import { hashBuffer, readFileRel, saveFile } from "./files"
@@ -193,6 +193,7 @@ export async function generateBlankModel(
   colorName: string,
   side: Side = "front",
   gender: Gender = "male",
+  provider?: ImageProvider,
 ): Promise<BlankModel> {
   const g = garmentOf(garmentId)
   const color = colorOf(colorName)
@@ -203,6 +204,7 @@ export async function generateBlankModel(
     prompt: modelPrompt(g.id, color.name, side, count, gender),
     aspect: "3:4",
     kind: "AI 模特图",
+    provider,
   })
   const buffer = await sharp(image).jpeg({ quality: 92 }).toBuffer()
   const info = db()
@@ -318,14 +320,24 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer, spot?:
     .toBuffer()
 }
 
+// 双面合成里这个模特的印花位置：模特库里单独调过就用调过的，否则用款式默认值。
+function dualSpot(model: BlankModel, fallback: Spot): Spot {
+  return {
+    px: model.dpx ?? fallback.px,
+    py: model.dpy ?? fallback.py,
+    pw: model.dpw ?? fallback.pw,
+    maxH: fallback.maxH,
+  }
+}
+
 // Double-sided layout: the back model carries the big print, and a round inset at the bottom-right shows the
 // front model of the same tee with the small chest print.
 export async function composeDualOnModels(back: BlankModel, front: BlankModel, printPng: Buffer): Promise<Buffer> {
   const dual = garmentOf(back.garment).dual
   if (!dual) return composeOnModel(back, printPng)
 
-  const big = await composeOnModel(back, printPng, dual.back)
-  const small = await composeOnModel(front, printPng, dual.front)
+  const big = await composeOnModel(back, printPng, dualSpot(back, dual.back))
+  const small = await composeOnModel(front, printPng, dualSpot(front, dual.front))
   const bigMeta = await sharp(big).metadata()
   const smallMeta = await sharp(small).metadata()
   const W = bigMeta.width ?? 768

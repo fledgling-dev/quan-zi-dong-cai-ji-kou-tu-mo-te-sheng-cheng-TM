@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { GARMENTS } from "@/lib/garments"
-import { call, fetcher, LANGS, type Overview } from "./api"
+import { call, fetcher, LANGS, useCustomGarments, type Overview } from "./api"
 import { AddProduct } from "./add-product"
 import { BatchTryOn } from "./batch-tryon"
 import { CollectorControl, CollectorData } from "./collector-control"
@@ -60,6 +60,7 @@ export function Console() {
   const only = similar ? similar.hits.filter((h) => h.score >= minScore).map((h) => h.id) : null
   const onlyQuery = only ? `&only=${only.join(",")}` : ""
   const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
+  useCustomGarments()
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
 
   const { data: fpStatus, mutate: refreshFp } = useSWR<{ total: number; pending: number }>(
