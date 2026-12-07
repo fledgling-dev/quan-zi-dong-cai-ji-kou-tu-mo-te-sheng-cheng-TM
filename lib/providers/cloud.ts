@@ -62,6 +62,39 @@ async function download(url: string): Promise<Buffer> {
 
 export type CloudImage = { image: Buffer; outputs: number; model: string }
 
+export async function cloudTitle(
+  provider: "qwen" | "seedream",
+  system: string,
+  prompt: string,
+  image: Buffer | null,
+): Promise<string> {
+  const c = cloudConfig()
+  const isQwen = provider === "qwen"
+  const label = isQwen ? "阿里千问" : "豆包（火山方舟）"
+  const key = isQwen ? c.qwenKey : c.arkKey
+  if (!key) throw new Error(`未填写${label} API Key：请到「AI 模型与费用」填写`)
+  const url = isQwen
+    ? `${c.qwenBase}/compatible-mode/v1/chat/completions`
+    : "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
+  const model = isQwen
+    ? process.env.POD_QWEN_TITLE_MODEL || "qwen-vl-plus"
+    : process.env.POD_ARK_TITLE_MODEL || "doubao-seed-1-6-flash-250828"
+  const content = [
+    { type: "text", text: prompt },
+    ...(image ? [{ type: "image_url", image_url: { url: dataUrl(image) } }] : []),
+  ]
+  const { res, json } = await postJson(label, url, { authorization: `Bearer ${key}` }, JSON.stringify({
+    model,
+    messages: [{ role: "system", content: system }, { role: "user", content }],
+    ...(isQwen ? {} : { thinking: { type: "disabled" } }),
+  }), 60000)
+  if (!res.ok || json?.error || json?.code) throw cloudError(label, res.status, json)
+  const out = json as { choices?: { message?: { content?: string } }[] } | null
+  const value = out?.choices?.[0]?.message?.content
+  if (typeof value !== "string" || !value.trim()) throw new Error(`${label}没有返回标题内容`)
+  return value
+}
+
 // 阿里百炼 Qwen-Image：文生图和图像编辑共用同一个接口，带参考图就是编辑。
 export async function qwenImage(opts: { prompt: string; images: Buffer[]; size: string }): Promise<CloudImage> {
   const c = cloudConfig()

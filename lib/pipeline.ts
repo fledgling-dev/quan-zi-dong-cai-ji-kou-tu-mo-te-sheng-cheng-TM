@@ -263,12 +263,12 @@ export async function createRemixProduct(id: number, opts: { instruction?: strin
   return newId
 }
 
-export async function runTitle(id: number, langOverride?: string) {
+export async function runTitle(id: number, langOverride?: string, provider?: ImageProvider) {
   const p = getProduct(id)
   if (!p) throw new Error("商品不存在")
   const tone = p.print_tone ?? (p.print_image ? await runTone(id) : "black")
   const lang = langOverride || resolveLang(p.site, p.lang)
-  const r = await generateTitle(p, lang, tone)
+  const r = await generateTitle(p, lang, tone, provider)
   updateProduct(id, {
     design_desc: r.design,
     new_title: r.title.trim(),

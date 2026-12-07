@@ -151,7 +151,7 @@ export function AiProvidersPanel() {
         </p>
       </div>
 
-      <Field label="AI 模特图 / 印花修复 / 二创 用哪个模型">
+      <Field label="AI 模特图 / 商品标题 / 印花修复 / 二创的默认服务商">
         <select className="h-9 w-full max-w-md rounded-md border border-input bg-background px-2 text-sm" value={data.imageProvider} onChange={(e) => save({ imageProvider: e.target.value }, "已切换模型")}>
           {(Object.keys(KIND) as (keyof typeof KIND)[]).map((k) => (
             <option key={k} value={k}>

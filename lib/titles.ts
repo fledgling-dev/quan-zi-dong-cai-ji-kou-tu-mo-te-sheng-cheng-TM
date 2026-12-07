@@ -1,8 +1,10 @@
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import sharp from "./sharp-lazy"
+import { imageProvider, type ImageProvider } from "./ai-image"
 import { explainAiError, textModel } from "./ai-model"
 import { readFileRel } from "./files"
+import { cloudTitle } from "./providers/cloud"
 import type { Product } from "./db"
 import { getTitleBank, stripBanned, type TitleBank } from "./title-bank"
 
@@ -36,15 +38,12 @@ async function flattenOnGrey(rel: string): Promise<Buffer> {
     .toBuffer()
 }
 
-export async function generateTitle(p: Product, lang: string, tone: "black" | "white"): Promise<TitleResult> {
+export async function generateTitle(p: Product, lang: string, tone: "black" | "white", provider: ImageProvider = imageProvider()): Promise<TitleResult> {
   const colorWord = tone === "black" ? "黑色" : "白色"
   const { bank } = getTitleBank()
 
-  const image = p.print_image
-    ? await flattenOnGrey(p.print_image)
-    : p.original_image
-      ? await readFileRel(p.original_image)
-      : null
+  const imagePath = p.print_image || p.original_image
+  const image = imagePath ? await flattenOnGrey(imagePath) : null
 
   const system = `你是跨境电商 POD 男士印花 T 恤的标题优化专家。根据图片中识别出的印花内容、原标题和关键词库，写出一个新的商品标题。
 
@@ -60,24 +59,31 @@ ${bankAsText(bank)}
 7. 节日词只在印花内容确实相关时才前置，否则不加。
 8. 同时输出 8-12 个目标语种的搜索关键词，覆盖图案主题、风格、人群、场景，每个关键词不超过 4 个单词，不含禁用词。`
 
-  const content: Array<{ type: "text"; text: string } | { type: "image"; image: Buffer }> = [
-    {
-      type: "text",
-      text: `原标题：${p.original_title || "（无）"}\n来源站点：${p.site}\n目标语种：${lang}\n成品颜色：${colorWord}T恤\n请先识别图片里的印花内容，再生成标题。`,
-    },
-  ]
-  if (image) content.push({ type: "image", image })
-
-  let output
-  try {
-    ;({ output } = await generateText({
-      model: textModel(),
-      system,
-      messages: [{ role: "user", content }],
-      output: Output.object({ schema: titleSchema }),
-    }))
-  } catch (e) {
-    throw explainAiError(e)
+  const prompt = `原标题：${p.original_title || "（无）"}\n来源站点：${p.site}\n目标语种：${lang}\n成品颜色：${colorWord}T恤\n请先识别图片里的印花内容，再生成标题。`
+  let output: TitleResult
+  if (provider === "google") {
+    const content: Array<{ type: "text"; text: string } | { type: "image"; image: Buffer }> = [
+      { type: "text", text: prompt },
+    ]
+    if (image) content.push({ type: "image", image })
+    try {
+      ;({ output } = await generateText({
+        model: textModel(),
+        system,
+        messages: [{ role: "user", content }],
+        output: Output.object({ schema: titleSchema }),
+      }))
+    } catch (e) {
+      throw explainAiError(e)
+    }
+  } else {
+    const format = '只返回 JSON 对象，包含 design（中文印花描述）、title（目标语种标题）、titleZh（中文参考译文）、keywords（字符串数组）。'
+    const raw = await cloudTitle(provider, `${system}\n\n${format}`, prompt, image)
+    try {
+      output = titleSchema.parse(JSON.parse(raw.trim().replace(/^```(?:json)?\s*|\s*```$/gi, "")))
+    } catch {
+      throw new Error(`${provider === "qwen" ? "阿里千问" : "豆包"}返回的标题格式无效，请重试`)
+    }
   }
   const keywords = output.keywords.map((k) => stripBanned(k, bank.banned).trim()).filter(Boolean)
   return { ...output, keywords, title: stripBanned(output.title, bank.banned) }

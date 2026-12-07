@@ -37,7 +37,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     } else if (body.step === "tone") {
       await runTone(id)
     } else if (body.step === "title") {
-      await runTitle(id, body.lang)
+      await runTitle(id, body.lang, provider)
     } else if (body.step === "model") {
       await runModel(id, { modelId: body.modelId, provider })
     } else if (body.step === "models") {
@@ -49,7 +49,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
       await runPrintAi(id, body.step === "print-repair" ? "repair" : "remix", { lang: body.lang })
     } else if (body.step === "all") {
       await runTone(id)
-      await runTitle(id, body.lang)
+      await runTitle(id, body.lang, provider)
       await runModel(id, { modelId: body.modelId, provider })
     }
     return NextResponse.json({ ok: true })

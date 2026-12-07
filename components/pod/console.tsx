@@ -51,6 +51,7 @@ export function Console() {
   const [page, setPage] = useState(1)
   const [q, setQ] = useState("")
   const [status, setStatus] = useState("")
+  const [tone, setTone] = useState("")
   const [tryGarment, setTryGarment] = useState("")
   const tryon = tryGarment
   const [similar, setSimilar] = useState<{ name: string; preview: string; hits: { id: number; score: number }[] } | null>(null)
@@ -59,7 +60,8 @@ export function Console() {
   const imageInput = useRef<HTMLInputElement>(null)
   const only = similar ? similar.hits.filter((h) => h.score >= minScore).map((h) => h.id) : null
   const onlyQuery = only ? `&only=${only.join(",")}` : ""
-  const key = `/api/products?page=${page}&size=${PAGE_SIZE}&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
+  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tone=${tone}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
+  const key = `/api/products?page=${page}&size=${PAGE_SIZE}${scopeQuery}`
   useCustomGarments()
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
 
@@ -135,7 +137,6 @@ export function Console() {
     }
   }
 
-  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
 
   const [exportingPrints, setExportingPrints] = useState(false)
 
@@ -145,7 +146,7 @@ export function Console() {
       const res = await fetch("/api/export/prints", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tryon, only: only ?? undefined }),
+        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tone, tryon, only: only ?? undefined }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "导出失败")
       const url = URL.createObjectURL(await res.blob())
@@ -174,7 +175,7 @@ export function Console() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const onlineSubs = devices.filter((d) => d.role === "sub" && Date.now() - new Date(d.last_seen).getTime() < 30000).length
   const pageAllSelected = products.length > 0 && products.every((p) => selected.has(p.id))
-  const unfiltered = !q && !status && !tryon && !similar
+  const unfiltered = !q && !status && !tone && !tryon && !similar
   const tryGarments = GARMENTS.filter((g) => blankModels.some((m) => m.garment === g.id))
 
   const saveSettings = async (patch: Partial<typeof settings>) => {
@@ -304,6 +305,20 @@ export function Console() {
                   {l}
                 </option>
               ))}
+            </select>
+            <select
+              aria-label="按 T 恤颜色筛选"
+              value={tone}
+              onChange={(e) => {
+                setTone(e.target.value)
+                setPage(1)
+                setSelected(new Set())
+              }}
+              className="h-8 rounded-md border border-input bg-background px-2"
+            >
+              <option value="">全部 T 恤颜色</option>
+              <option value="black">黑色 T 恤</option>
+              <option value="white">白色 T 恤</option>
             </select>
             <span className="text-muted-foreground">按模特试穿图搜：</span>
             <select

@@ -334,6 +334,7 @@ export type ProductQuery = {
   q?: string
   status?: string
   hasPrint?: boolean
+  tone?: string
   // 按模特试穿图筛选："款式"、"款式:颜色"、":颜色"，或 "any"（有试穿图）
   tryon?: string
   // 图片找同款的结果：只看这些商品，并按这里的顺序（相似度从高到低）排列
@@ -368,6 +369,10 @@ function productClause(o: ProductQuery): { clause: string; args: (string | numbe
     args.push(o.status)
   }
   if (o.hasPrint) where.push("print_image IS NOT NULL")
+  if (o.tone === "black" || o.tone === "white") {
+    where.push("print_tone = ?")
+    args.push(o.tone)
+  }
   const tryon = (o.tryon ?? "").trim()
   if (tryon === "any") where.push("model_image IS NOT NULL")
   else if (tryon) {
