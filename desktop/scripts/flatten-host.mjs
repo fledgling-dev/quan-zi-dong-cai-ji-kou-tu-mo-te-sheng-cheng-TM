@@ -1,8 +1,8 @@
 // pnpm standalone output keeps packages in a hidden node_modules/.pnpm store and exposes them through absolute symlinks.
 // electron-builder skips dot-directories and cannot carry those links, so the installed host would have no dependencies.
 // Rebuild node_modules as a plain flat tree of real directories.
-import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -52,21 +52,43 @@ if (existsSync(store)) {
   rmSync(flat, { recursive: true, force: true })
 }
 
-// Next aliases externals as <name>-<hash> under next-host/node_modules, again as links into the build directory.
+// Turbopack's server code requires its hashed aliases even if standalone tracing omits the links.
+// Read the route traces from the build before Electron packages the standalone server.
 const aliases = join(host, 'next-host', 'node_modules')
+const build = join(here, '..', '..', 'next-host')
+const buildAliases = join(build, 'node_modules')
+const server = join(build, 'server')
+const requiredAliases = new Set()
+for (const trace of readdirSync(server, { recursive: true }).filter((name) => name.endsWith('.nft.json'))) {
+  const path = join(server, trace)
+  for (const file of JSON.parse(readFileSync(path, 'utf8')).files) {
+    const target = resolve(dirname(path), file)
+    if (dirname(target) === buildAliases && /-[0-9a-f]{16}$/.test(target)) {
+      requiredAliases.add(target.slice(buildAliases.length + 1))
+    }
+  }
+}
+
 if (existsSync(aliases)) {
   for (const alias of readdirSync(aliases)) {
     const full = join(aliases, alias)
     if (!lstatSync(full).isSymbolicLink()) continue
-    const base = alias.replace(/-[0-9a-f]{16}$/, '')
-    const source = join(modules, base)
-    if (!existsSync(source)) {
-      console.error(`别名 ${alias} 找不到对应依赖 ${base}`)
-      process.exit(1)
-    }
     rmSync(full, { force: true })
-    cpSync(source, full, { recursive: true, dereference: true })
+    requiredAliases.add(alias)
   }
+}
+
+for (const alias of requiredAliases) {
+  const target = join(aliases, alias)
+  if (existsSync(join(target, 'package.json'))) continue
+  const base = alias.replace(/-[0-9a-f]{16}$/, '')
+  const source = join(modules, base)
+  if (!existsSync(join(source, 'package.json'))) {
+    throw new Error(`主机模块别名 ${alias} 找不到对应依赖 ${base}`)
+  }
+  mkdirSync(aliases, { recursive: true })
+  cpSync(source, target, { recursive: true, dereference: true })
+  console.log(`已打包主机模块别名 ${alias}`)
 }
 
 for (const must of ['next', 'react', 'react-dom', 'sharp']) {
