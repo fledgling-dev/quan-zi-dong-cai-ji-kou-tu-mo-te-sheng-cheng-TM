@@ -77,7 +77,7 @@ export async function cloudTitle(
     ? `${c.qwenBase}/compatible-mode/v1/chat/completions`
     : "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
   const model = isQwen
-    ? process.env.POD_QWEN_TITLE_MODEL || "qwen-vl-plus"
+    ? process.env.POD_QWEN_TITLE_MODEL || "qwen3-vl-plus"
     : process.env.POD_ARK_TITLE_MODEL || "doubao-seed-1-6-flash-250828"
   const content = [
     { type: "text", text: prompt },
@@ -88,6 +88,9 @@ export async function cloudTitle(
     messages: [{ role: "system", content: system }, { role: "user", content }],
     ...(isQwen ? {} : { thinking: { type: "disabled" } }),
   }), 60000)
+  if (isQwen && res.status === 404) {
+    throw new Error(`百炼标题模型 ${model} 不可用：请确认 API Key 和服务地址属于同一地区，并检查工作空间是否可调用此模型。`)
+  }
   if (!res.ok || json?.error || json?.code) throw cloudError(label, res.status, json)
   const out = json as { choices?: { message?: { content?: string } }[] } | null
   const value = out?.choices?.[0]?.message?.content
