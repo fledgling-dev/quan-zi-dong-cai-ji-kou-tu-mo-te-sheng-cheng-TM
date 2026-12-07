@@ -26,6 +26,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # desktop/package.json only holds MAJOR.MINOR; the patch number is this workflow's run number, so every build
+      # gets a higher version (installer file names, the in-app version and the auto-update check all follow it).
+      - name: Set build version
+        shell: pwsh
+        working-directory: desktop
+        run: |
+          $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+          $parts = $pkg.version.Split('.')
+          $version = "$($parts[0]).$($parts[1]).${{ github.run_number }}"
+          npm version $version --no-git-tag-version --allow-same-version
+          Write-Host "Building MT采集器 v$version"
+
       - uses: actions/setup-node@v5
         with:
           node-version: 24
