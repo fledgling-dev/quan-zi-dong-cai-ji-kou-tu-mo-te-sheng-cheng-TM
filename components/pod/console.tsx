@@ -49,7 +49,8 @@ const STATUS_FILTERS = [
 export function Console() {
   const [tab, setTab] = useState<Tab>("products")
   const [trashPage, setTrashPage] = useState(1)
-  const [restoring, setRestoring] = useState<number | null>(null)
+  const [trashSelected, setTrashSelected] = useState<Set<number>>(new Set())
+  const [trashBusy, setTrashBusy] = useState(false)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [page, setPage] = useState(1)
   const [q, setQ] = useState("")
@@ -81,16 +82,32 @@ export function Console() {
     fetcher,
   )
 
-  async function restore(id: number) {
-    setRestoring(id)
+  const trashRows = trash?.products ?? []
+  const trashPageSelected = trashRows.length > 0 && trashRows.every((p) => trashSelected.has(p.id))
+
+  function selectTrash(ids: number[], checked: boolean) {
+    setTrashSelected((current) => {
+      const next = new Set(current)
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
+
+  async function changeTrash(trashAction: "restore" | "purge", ids: number[]) {
+    if (trashAction === "purge" && !confirm(`永久删除选中的 ${ids.length} 条商品及其本地图片？删除后无法从垃圾箱恢复。`)) return
+    setTrashBusy(true)
     try {
-      await call("/api/products", "PATCH", { restoreId: id })
-      if (trash?.products.length === 1 && trashPage > 1) setTrashPage(trashPage - 1)
-      await Promise.all([mutate(), refreshTrash()])
+      await call("/api/products", "PATCH", { trashAction, ids })
+      selectTrash(ids, false)
+      const [, updated] = await Promise.all([mutate(), refreshTrash()])
+      if (updated) setTrashPage(Math.min(trashPage, Math.max(1, Math.ceil(updated.total / PAGE_SIZE))))
     } catch (error) {
-      alert(error instanceof Error ? error.message : "恢复失败")
+      alert(error instanceof Error ? error.message : "垃圾箱操作失败")
     } finally {
-      setRestoring(null)
+      setTrashBusy(false)
     }
   }
 
@@ -636,12 +653,25 @@ export function Console() {
             <p className="text-sm text-muted-foreground">垃圾箱为空。</p>
           ) : (
             <>
-              <p className="text-sm text-muted-foreground">垃圾箱共 {trash.total} 条</p>
+              <div className="flex flex-wrap items-center gap-2 text-sm">
+                <label className="flex items-center gap-2">
+                  <input type="checkbox" checked={trashPageSelected} disabled={trashBusy || !trashRows.length}
+                    onChange={(e) => selectTrash(trashRows.map((p) => p.id), e.target.checked)} />
+                  选择本页
+                </label>
+                <span className="text-muted-foreground">共 {trash.total} 条，已选 {trashSelected.size} 条</span>
+                <Button size="sm" variant="outline" disabled={trashBusy || !trashSelected.size}
+                  onClick={() => changeTrash("restore", [...trashSelected])}>批量恢复</Button>
+                <Button size="sm" variant="outline" className="text-destructive" disabled={trashBusy || !trashSelected.size}
+                  onClick={() => changeTrash("purge", [...trashSelected])}>批量永久删除</Button>
+              </div>
               <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                 {trash.products.map((p) => {
                   const image = fileUrl(p.print_image ?? p.original_image)
                   return (
                     <li key={p.id} className="flex items-center gap-3 rounded-lg border p-3">
+                      <input type="checkbox" aria-label={`选择商品 #${p.id}`} checked={trashSelected.has(p.id)} disabled={trashBusy}
+                        onChange={(e) => selectTrash([p.id], e.target.checked)} />
                       {image && (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img src={image} alt="印花预览" loading="lazy" className="size-16 rounded bg-muted object-contain" />
@@ -650,17 +680,18 @@ export function Console() {
                         <p className="truncate text-sm">{p.new_title || p.original_title || `商品 #${p.id}`}</p>
                         <p className="text-xs text-muted-foreground">#{p.id} · {p.trashed_at && new Date(p.trashed_at).toLocaleString()}</p>
                       </div>
-                      <Button size="sm" variant="outline" disabled={restoring !== null} onClick={() => restore(p.id)}>
-                        {restoring === p.id ? "恢复中…" : "恢复"}
-                      </Button>
+                      <div className="flex flex-col gap-1">
+                        <Button size="sm" variant="outline" disabled={trashBusy} onClick={() => changeTrash("restore", [p.id])}>恢复</Button>
+                        <Button size="sm" variant="ghost" className="text-destructive" disabled={trashBusy} onClick={() => changeTrash("purge", [p.id])}>永久删除</Button>
+                      </div>
                     </li>
                   )
                 })}
               </ul>
               <div className="flex items-center justify-center gap-3 text-sm">
-                <Button size="sm" variant="outline" disabled={trashPage <= 1} onClick={() => setTrashPage(trashPage - 1)}>上一页</Button>
+                <Button size="sm" variant="outline" disabled={trashBusy || trashPage <= 1} onClick={() => setTrashPage(trashPage - 1)}>上一页</Button>
                 <span>{trashPage} / {Math.ceil(trash.total / PAGE_SIZE)}</span>
-                <Button size="sm" variant="outline" disabled={trashPage * PAGE_SIZE >= trash.total} onClick={() => setTrashPage(trashPage + 1)}>下一页</Button>
+                <Button size="sm" variant="outline" disabled={trashBusy || trashPage * PAGE_SIZE >= trash.total} onClick={() => setTrashPage(trashPage + 1)}>下一页</Button>
               </div>
             </>
           )}

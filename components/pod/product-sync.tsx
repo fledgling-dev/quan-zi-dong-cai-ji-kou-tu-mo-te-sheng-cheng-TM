@@ -66,6 +66,7 @@ export function ProductSync({ onDone }: { onDone: () => void }) {
   }
 
   async function pull(full: boolean) {
+    if (full && !confirm("从头扫描整个图床，并重新拉回曾移到垃圾箱或永久删除的商品？")) return
     setMode("pull")
     setError(null)
     stop.current = false
@@ -79,7 +80,7 @@ export function ProductSync({ onDone }: { onDone: () => void }) {
         const r: { start: number; next: number; got: number; created: number; updated: number; failed: number; total: number; done: boolean } = await post({
           action: "pull",
           since,
-          full: since === null ? full : undefined,
+          full,
         })
         since = r.next
         created += r.created

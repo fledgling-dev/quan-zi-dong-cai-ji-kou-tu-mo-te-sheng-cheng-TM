@@ -211,6 +211,7 @@ function open(): DatabaseSync {
     "ALTER TABLE products ADD COLUMN image_hash TEXT",
     "ALTER TABLE products ADD COLUMN print_imported_at TEXT",
     "ALTER TABLE products ADD COLUMN trashed_at TEXT",
+    "ALTER TABLE products ADD COLUMN purged_at TEXT",
     "ALTER TABLE inbox ADD COLUMN image_hash TEXT",
     "ALTER TABLE blank_models ADD COLUMN hash TEXT",
   ]) {
@@ -354,7 +355,7 @@ function onlyIds(o: ProductQuery): number[] | null {
 }
 
 function productClause(o: ProductQuery): { clause: string; args: (string | number)[] } {
-  const where = [o.trashed ? "trashed_at IS NOT NULL" : "trashed_at IS NULL"]
+  const where = [o.trashed ? "trashed_at IS NOT NULL AND purged_at IS NULL" : "trashed_at IS NULL"]
   const args: (string | number)[] = []
   const only = onlyIds(o)
   // 编号已经校验成正整数，直接拼进 SQL，不占用参数个数

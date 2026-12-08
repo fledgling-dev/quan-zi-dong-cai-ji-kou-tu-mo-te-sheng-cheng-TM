@@ -1,4 +1,6 @@
-import { db, now } from "./db"
+import { db, now, type Product } from "./db"
+import { removeFileRel } from "./files"
+import { productImageRels } from "./qualify"
 
 export async function deleteProducts(scope: { ids?: number[]; status?: "failed" | "all" }): Promise<number> {
   const database = db()
@@ -28,6 +30,30 @@ export async function deleteProducts(scope: { ids?: number[]; status?: "failed" 
   return 0
 }
 
-export function restoreProduct(id: number): boolean {
-  return Boolean(db().prepare("UPDATE products SET trashed_at = NULL WHERE id = ? AND trashed_at IS NOT NULL").run(id).changes)
+export function restoreProducts(ids: number[]): number {
+  if (!ids.length) return 0
+  return Number(db().prepare(
+    "UPDATE products SET trashed_at = NULL WHERE id IN (SELECT value FROM json_each(?)) AND trashed_at IS NOT NULL AND purged_at IS NULL",
+  ).run(JSON.stringify(ids)).changes)
+}
+
+export async function purgeProducts(ids: number[]): Promise<number> {
+  if (!ids.length) return 0
+  // Keep product identities and the print path used to look up old cloud URLs.
+  const database = db()
+  const rows = database.prepare(
+    `UPDATE products SET purged_at = ?
+     WHERE id IN (SELECT value FROM json_each(?)) AND trashed_at IS NOT NULL AND purged_at IS NULL
+     RETURNING original_image, print_image, model_image, model_images`,
+  ).all(now(), JSON.stringify(ids)) as Pick<Product, "original_image" | "print_image" | "model_image" | "model_images">[]
+  const referenced = database.prepare(
+    `SELECT 1 FROM products
+     WHERE purged_at IS NULL AND (original_image = ? OR print_image = ? OR model_image = ? OR EXISTS (
+       SELECT 1 FROM json_each(CASE WHEN json_valid(model_images) THEN model_images ELSE '{}' END) WHERE value = ?
+     )) LIMIT 1`,
+  )
+  for (const rel of new Set(rows.flatMap(productImageRels))) {
+    if (!referenced.get(rel, rel, rel, rel)) await removeFileRel(rel)
+  }
+  return rows.length
 }

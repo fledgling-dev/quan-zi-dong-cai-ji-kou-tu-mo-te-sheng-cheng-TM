@@ -239,20 +239,13 @@ async function download(ctx: Ctx, kind: FileKind, id: number, url: string | null
   })
 }
 
-function findLocal(item: SyncItem): Product | undefined {
-  const trashed = db().prepare(
-    `SELECT p.* FROM products p WHERE p.trashed_at IS NOT NULL
-      AND (p.image_hash = ? OR p.source_url = ? OR EXISTS (
+function findLocal(item: SyncItem, full: boolean): Product | undefined {
+  return db().prepare(
+    `SELECT p.* FROM products p WHERE p.image_hash = ? OR p.source_url = ? OR EXISTS (
         SELECT 1 FROM public_urls u WHERE u.hash = 'rel:' || p.print_image AND u.url = ?
-      )) LIMIT 1`,
-  ).get(item.image_hash || null, item.source_url || null, item.images.print) as Product | undefined
-  if (trashed) return trashed
-  if (item.image_hash) {
-    const hit = db().prepare("SELECT * FROM products WHERE image_hash = ?").get(item.image_hash) as Product | undefined
-    if (hit) return hit
-  }
-  if (item.source_url) return db().prepare("SELECT * FROM products WHERE source_url = ?").get(item.source_url) as Product | undefined
-  return undefined
+      ) ORDER BY (p.trashed_at IS NULL) ${full ? "DESC" : "ASC"},
+        (p.image_hash IS ?) DESC, p.id LIMIT 1`,
+  ).get(item.image_hash || null, item.source_url || null, item.images.print, item.image_hash || "") as Product | undefined
 }
 
 function setFields(id: number, fields: Record<string, string | number | null>, updatedAt: string) {
@@ -274,11 +267,11 @@ async function downloadVariants(ctx: Ctx, id: number, urls: Variants, have: Vari
 type Outcome = "created" | "updated" | "skipped" | "failed"
 
 // 返回 created / updated / skipped / failed
-async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
-  const local = findLocal(item)
-  if (local?.trashed_at) return "skipped"
+async function applyItem(ctx: Ctx, item: SyncItem, full: boolean): Promise<Outcome> {
+  const local = findLocal(item, full)
+  if (local?.trashed_at && !full) return "skipped"
   const img = item.images
-  if (local) {
+  if (local && !local.trashed_at) {
     const fields: Record<string, string | number | null> = {}
     // 标题等文字：远端更新才覆盖；updated_at 沿用远端的值，这样不会因为拉取又被当成「本机更新」推回去来回弹
     const remoteNewer = item.updated_at > local.updated_at
@@ -313,18 +306,20 @@ async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
   }
 
   const ts = now()
-  let id: number
-  try {
-    id = Number(
+  let id = local?.id
+  if (id === undefined) {
+    try {
+      id = Number(
       db()
         .prepare(
           `INSERT INTO products (site, lang, source_url, original_title, image_hash, created_by, created_at, updated_at, cut_status)
            VALUES (?, ?, ?, ?, ?, '同步', ?, ?, 'done')`,
         )
         .run(item.site, item.lang, item.source_url, item.original_title, item.image_hash, ts, item.updated_at).lastInsertRowid,
-    )
-  } catch {
-    return "skipped"
+      )
+    } catch {
+      return "skipped"
+    }
   }
   const [print, original, model, variants] = await Promise.all([
     download(ctx, "print", id, img.print),
@@ -333,7 +328,7 @@ async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
     downloadVariants(ctx, id, img.variants, {}),
   ])
   if (!print) {
-    db().prepare("DELETE FROM products WHERE id = ?").run(id)
+    if (!local) db().prepare("DELETE FROM products WHERE id = ?").run(id)
     // 印花没下下来就整条作废，顺手清掉已经下好的其他图，下次重新拉
     await Promise.all([original, model, ...Object.values(variants)].filter((r): r is string => !!r).map((r) => removeFileRel(r)))
     return "failed"
@@ -342,6 +337,7 @@ async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
     id,
     {
       print_image: print,
+      ...(local ? { trashed_at: null, purged_at: null, cut_status: "done", cut_error: null, pipeline_error: null, model_id: null } : {}),
       print_imported_at: now(),
       original_image: original,
       model_image: model,
@@ -357,16 +353,16 @@ async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
     },
     item.updated_at,
   )
-  return "created"
+  return local ? "updated" : "created"
 }
 
 export type Tally = { created: number; updated: number; skipped: number; failed: number }
 
 // 一批商品并发处理（同时 6 个商品，图片总下载数由 ctx.gate 限流）；失败的稍等一下自动再试一次，偶发的网络抖动不用用户重点。
-export async function applyBatch(ctx: Ctx, items: SyncItem[]): Promise<Tally> {
+export async function applyBatch(ctx: Ctx, items: SyncItem[], full = false): Promise<Tally> {
   const run = async (item: SyncItem): Promise<Outcome> => {
     try {
-      return await applyItem(ctx, item)
+      return await applyItem(ctx, item, full)
     } catch {
       return "failed"
     }
@@ -400,10 +396,10 @@ export function pullStart(full: boolean): number {
   return full || empty ? 0 : Number(getSetting(REV_KEY, "0")) || 0
 }
 
-export async function pullChunk(since: number, limit = 16): Promise<PullResult> {
+export async function pullChunk(since: number, limit = 16, full = false): Promise<PullResult> {
   const r = await callServer<{ items: SyncItem[]; total: number }>("GET", `/api/sync/products?since=${since}&limit=${limit}`)
   const out: PullResult = { next: since, got: r.items.length, created: 0, updated: 0, skipped: 0, failed: 0, total: r.total, done: r.items.length < limit }
-  Object.assign(out, await applyBatch(cloudCtx, r.items))
+  Object.assign(out, await applyBatch(cloudCtx, r.items, full))
   for (const item of r.items) if (typeof item.rev === "number") out.next = Math.max(out.next, item.rev)
   // 这一批里有下载失败的就不推进「已拉到」的位置记录，下次会重试；成功才记下进度
   if (out.failed === 0) setSetting(REV_KEY, String(Math.max(out.next, Number(getSetting(REV_KEY, "0")) || 0)))

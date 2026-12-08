@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
-import { deleteProducts, restoreProduct } from "@/lib/library"
+import { deleteProducts, purgeProducts, restoreProducts } from "@/lib/library"
 import { inboxCount } from "@/lib/inbox"
 import { syncBlankModels } from "@/lib/qualify"
 import {
@@ -18,9 +18,13 @@ export const dynamic = "force-dynamic"
 
 export async function PATCH(req: Request) {
   const body = await req.json().catch(() => null)
-  if (!body || !Number.isSafeInteger(body.restoreId)) return NextResponse.json({ error: "商品编号无效" }, { status: 400 })
-  if (!restoreProduct(body.restoreId)) return NextResponse.json({ error: "垃圾箱里没有这条商品" }, { status: 404 })
-  return NextResponse.json({ ok: true })
+  const action = body?.trashAction ?? (Number.isSafeInteger(body?.restoreId) ? "restore" : undefined)
+  const ids = Array.isArray(body?.ids) ? body.ids : [body?.restoreId]
+  if ((action !== "restore" && action !== "purge") || !ids.length || ids.some((id: unknown) => !Number.isSafeInteger(id) || Number(id) <= 0)) {
+    return NextResponse.json({ error: "请选择有效的垃圾箱商品和操作" }, { status: 400 })
+  }
+  const count = action === "restore" ? restoreProducts(ids) : await purgeProducts(ids)
+  return NextResponse.json({ ok: true, count })
 }
 
 const CLEAR_LIBRARY_PASSWORD = "xiapu"

@@ -14,8 +14,9 @@ export async function POST(req: Request) {
   try {
     if (body.action === "push") return NextResponse.json(await pushChunk(Math.max(0, Number(body.after) || 0)))
     if (body.action === "pull") {
-      const since = typeof body.since === "number" ? body.since : pullStart(Boolean(body.full))
-      return NextResponse.json({ start: since, ...(await pullChunk(since)) })
+      const full = body.full === true
+      const since = typeof body.since === "number" ? body.since : pullStart(full)
+      return NextResponse.json({ start: since, ...(await pullChunk(since, 16, full)) })
     }
     return NextResponse.json({ error: "参数不正确" }, { status: 400 })
   } catch (e) {
