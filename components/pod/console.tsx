@@ -96,6 +96,18 @@ export function Console() {
     })
   }
 
+  async function selectAllTrash() {
+    setTrashBusy(true)
+    try {
+      const result = await fetcher("/api/products?trashed=1&size=1&ids=1")
+      setTrashSelected(new Set<number>(result.allIds ?? []))
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "全选失败")
+    } finally {
+      setTrashBusy(false)
+    }
+  }
+
   async function changeTrash(trashAction: "restore" | "purge", ids: number[]) {
     if (trashAction === "purge" && !confirm(`永久删除选中的 ${ids.length} 条商品及其本地图片？删除后无法从垃圾箱恢复。`)) return
     setTrashBusy(true)
@@ -660,6 +672,9 @@ export function Console() {
                   选择本页
                 </label>
                 <span className="text-muted-foreground">共 {trash.total} 条，已选 {trashSelected.size} 条</span>
+                <Button size="sm" variant="outline" disabled={trashBusy} onClick={selectAllTrash}>全选 {trash.total} 条</Button>
+                <Button size="sm" variant="ghost" disabled={trashBusy || !trashSelected.size}
+                  onClick={() => setTrashSelected(new Set())}>取消全选</Button>
                 <Button size="sm" variant="outline" disabled={trashBusy || !trashSelected.size}
                   onClick={() => changeTrash("restore", [...trashSelected])}>批量恢复</Button>
                 <Button size="sm" variant="outline" className="text-destructive" disabled={trashBusy || !trashSelected.size}

@@ -42,6 +42,7 @@ export type Product = {
   created_by: string | null
   print_imported_at: string | null
   trashed_at: string | null
+  purged_at: string | null
   created_at: string
   updated_at: string
 }

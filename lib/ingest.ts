@@ -1,7 +1,7 @@
 import { kickAuto } from "./auto"
 import { db, getAccessKey, getSettings, now, updateProduct } from "./db"
 import { langFromSite } from "./config"
-import { extFromType, hashBuffer, saveFile } from "./files"
+import { extFromType, hashBuffer, removeFileRel, saveFile } from "./files"
 import { detectTone } from "./compose"
 import { runAfterCut } from "./pipeline"
 
@@ -11,6 +11,19 @@ function queueAfterCut(id: number) {
   g.__podPrintAfter = (g.__podPrintAfter ?? Promise.resolve()).then(() => runAfterCut(id)).catch(() => {})
 }
 
+function revivePurgedProduct(id: number, fields: Parameters<typeof updateProduct>[1]): boolean {
+  if (!db().prepare("SELECT 1 FROM products WHERE id = ? AND purged_at IS NOT NULL").get(id)) return false
+  updateProduct(id, {
+    trashed_at: null, purged_at: null,
+    original_image: null, print_image: null, print_imported_at: null, print_tone: null, print_side: null,
+    model_image: null, model_images: null, model_id: null, target_models: null,
+    new_title: null, new_title_zh: null, title_lang: null, design_desc: null, keywords: null,
+    cut_status: "pending", cut_error: null, cut_by: null, cut_seconds: null, pipeline_error: null, qualified: 0,
+    ...fields,
+  })
+  return true
+}
+
 async function ingestPrint(
   image: { buf: Buffer; type: string },
   input: IngestInput,
@@ -18,10 +31,23 @@ async function ingestPrint(
   lang: string,
   sourceUrl: string | null,
   title: string,
+  manual: boolean,
 ): Promise<{ id: number; created: boolean }> {
   const hash = hashBuffer(image.buf)
-  const dup = db().prepare("SELECT id FROM products WHERE image_hash = ?").get(hash) as { id: number } | undefined
-  if (dup) return { id: dup.id, created: false }
+  const dup = db().prepare("SELECT id, purged_at FROM products WHERE image_hash = ? ORDER BY purged_at IS NOT NULL, id LIMIT 1")
+    .get(hash) as { id: number; purged_at: string | null } | undefined
+  if (dup) {
+    if (!manual || !dup.purged_at) return { id: dup.id, created: false }
+    const tone = await detectTone(image.buf)
+    const rel = await saveFile("print", dup.id, image.buf, extFromType(image.type, input.imageUrl), crypto.randomUUID())
+    const restored = revivePurgedProduct(dup.id, {
+      site, lang, original_title: title, created_by: input.device ?? null,
+      print_image: rel, print_imported_at: now(), print_tone: tone, cut_status: "done", cut_by: "导入",
+    })
+    if (restored) queueAfterCut(dup.id)
+    else await removeFileRel(rel)
+    return { id: dup.id, created: restored }
+  }
 
   const ts = now()
   const info = db()
@@ -90,7 +116,7 @@ async function fetchImage(url: string, referer?: string): Promise<{ buf: Buffer;
   return { buf: Buffer.from(await res.arrayBuffer()), type: res.headers.get("content-type") || "" }
 }
 
-export async function ingestProduct(input: IngestInput): Promise<{ id: number; created: boolean; inbox?: boolean }> {
+export async function ingestProduct(input: IngestInput, manual = false): Promise<{ id: number; created: boolean; inbox?: boolean }> {
   const site = (input.site || "other").trim()
   const lang = input.lang || langFromSite(site)
   const sourceUrl = input.sourceUrl?.trim() || null
@@ -107,7 +133,7 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
   }
   if (!image) throw new Error("缺少主图（imageUrl 或 imageBase64）")
 
-  if (input.kind === "print") return ingestPrint(image, input, site, lang, sourceUrl, title)
+  if (input.kind === "print") return ingestPrint(image, input, site, lang, sourceUrl, title, manual)
 
   // 同一张原主图（内容一样）收集箱和商品库里都只留一份，不管链接是不是同一个。
   const hash = hashBuffer(image.buf)
@@ -131,11 +157,21 @@ export async function ingestProduct(input: IngestInput): Promise<{ id: number; c
     return { id: inboxId, created: true, inbox: true }
   }
 
-  const existing = (sourceUrl
-    ? (db().prepare("SELECT id FROM products WHERE source_url = ?").get(sourceUrl) as { id: number } | undefined)
-    : undefined) ?? (db().prepare("SELECT id FROM products WHERE image_hash = ?").get(hash) as { id: number } | undefined)
-  const sameHash = existing && (db().prepare("SELECT image_hash FROM products WHERE id = ?").get(existing.id) as { image_hash: string | null }).image_hash === hash
-  if (sameHash) return { id: existing!.id, created: false }
+  const existing = db().prepare(
+    `SELECT id, image_hash, purged_at FROM products WHERE source_url = ? OR image_hash = ?
+     ORDER BY (source_url IS ?) DESC, purged_at IS NOT NULL, id LIMIT 1`,
+  ).get(sourceUrl, hash, sourceUrl || "") as { id: number; image_hash: string | null; purged_at: string | null } | undefined
+  if (existing?.purged_at) {
+    if (!manual) return { id: existing.id, created: false }
+    const rel = await saveFile("orig", existing.id, image.buf, extFromType(image.type, input.imageUrl), crypto.randomUUID())
+    const restored = revivePurgedProduct(existing.id, {
+      site, lang, original_title: title, created_by: input.device ?? null, original_image: rel, image_hash: hash,
+    })
+    if (restored) kickAuto()
+    else await removeFileRel(rel)
+    return { id: existing.id, created: restored }
+  }
+  if (existing?.image_hash === hash) return { id: existing.id, created: false }
 
   let id: number
   let created = false

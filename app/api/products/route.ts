@@ -77,7 +77,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   try {
     const body = (await req.json()) as IngestInput
-    const result = await ingestProduct({ ...body, device: body.device || "主机", target: body.target ?? "library" })
+    const result = await ingestProduct({ ...body, device: body.device || "主机", target: body.target ?? "library" }, true)
     return NextResponse.json({ ok: true, ...result })
   } catch (e) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "添加失败" }, { status: 400 })
