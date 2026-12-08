@@ -112,7 +112,32 @@ export async function extractInk(png: Buffer): Promise<Buffer> {
     .toBuffer()
 }
 
-// Light prints go on a black tee, dark prints on a white tee. Only the ink counts, never the cloth around it.
+// Detect the original garment from the torso below the typical chest print.
+export async function detectOriginalShirtTone(image: Buffer): Promise<Tone | undefined> {
+  const { data, info } = await sharp(image).rotate().resize(96, 96, { fit: "fill" })
+    .toColourspace("srgb").ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+  let dark = 0
+  let light = 0
+  let samples = 0
+  for (let y = 53; y < 74; y++) {
+    for (let x = 32; x < 64; x++) {
+      const i = (y * info.width + x) * info.channels
+      const [r, g, b, a] = data.subarray(i, i + 4)
+      if (a < 230) continue
+      samples++
+      if (Math.max(r, g, b) - Math.min(r, g, b) > 36) continue
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+      if (lum < 85) dark++
+      if (lum > 160) light++
+    }
+  }
+  if (samples < 100) return undefined
+  if (dark >= samples * 0.65) return "black"
+  if (light >= samples * 0.65) return "white"
+  return undefined
+}
+
+// With just a standalone print, select a tee colour based on the ink contrast.
 export async function detectTone(printPng: Buffer): Promise<Tone> {
   const { data, info } = await sharp(await extractInk(printPng))
     .resize({ width: 400, height: 400, fit: "inside" })

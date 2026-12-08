@@ -40,6 +40,8 @@ export type Product = {
   // 原主图内容指纹，不同链接采到同一张图时用它去重
   image_hash: string | null
   created_by: string | null
+  print_imported_at: string | null
+  trashed_at: string | null
   created_at: string
   updated_at: string
 }
@@ -207,6 +209,8 @@ function open(): DatabaseSync {
   for (const stmt of [
     "ALTER TABLE products ADD COLUMN qualified INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE products ADD COLUMN image_hash TEXT",
+    "ALTER TABLE products ADD COLUMN print_imported_at TEXT",
+    "ALTER TABLE products ADD COLUMN trashed_at TEXT",
     "ALTER TABLE inbox ADD COLUMN image_hash TEXT",
     "ALTER TABLE blank_models ADD COLUMN hash TEXT",
   ]) {
@@ -310,7 +314,7 @@ export function getAccessKey(): string {
 }
 
 export function getProduct(id: number): Product | undefined {
-  return db().prepare("SELECT * FROM products WHERE id = ?").get(id) as Product | undefined
+  return db().prepare("SELECT * FROM products WHERE id = ? AND trashed_at IS NULL").get(id) as Product | undefined
 }
 
 export function updateProduct(id: number, fields: Partial<Omit<Product, "id" | "created_at">>) {
@@ -325,7 +329,7 @@ export function updateProduct(id: number, fields: Partial<Omit<Product, "id" | "
 }
 
 export function listProducts(): Product[] {
-  return db().prepare("SELECT * FROM products ORDER BY id DESC").all() as Product[]
+  return db().prepare("SELECT * FROM products WHERE trashed_at IS NULL ORDER BY id DESC").all() as Product[]
 }
 
 export type ProductQuery = {
@@ -335,6 +339,9 @@ export type ProductQuery = {
   status?: string
   hasPrint?: boolean
   tone?: string
+  printFrom?: string
+  printUntil?: string
+  trashed?: boolean
   // 按模特试穿图筛选："款式"、"款式:颜色"、":颜色"，或 "any"（有试穿图）
   tryon?: string
   // 图片找同款的结果：只看这些商品，并按这里的顺序（相似度从高到低）排列
@@ -347,7 +354,7 @@ function onlyIds(o: ProductQuery): number[] | null {
 }
 
 function productClause(o: ProductQuery): { clause: string; args: (string | number)[] } {
-  const where: string[] = []
+  const where = [o.trashed ? "trashed_at IS NOT NULL" : "trashed_at IS NULL"]
   const args: (string | number)[] = []
   const only = onlyIds(o)
   // 编号已经校验成正整数，直接拼进 SQL，不占用参数个数
@@ -373,6 +380,18 @@ function productClause(o: ProductQuery): { clause: string; args: (string | numbe
     where.push("print_tone = ?")
     args.push(o.tone)
   }
+  if (o.printFrom || o.printUntil) {
+    const importedAt = "COALESCE(print_imported_at, CASE WHEN created_by = '同步' OR cut_by = '导入' THEN created_at END)"
+    where.push("print_image IS NOT NULL")
+    if (o.printFrom) {
+      where.push(`${importedAt} >= ?`)
+      args.push(o.printFrom)
+    }
+    if (o.printUntil) {
+      where.push(`${importedAt} < ?`)
+      args.push(o.printUntil)
+    }
+  }
   const tryon = (o.tryon ?? "").trim()
   if (tryon === "any") where.push("model_image IS NOT NULL")
   else if (tryon) {
@@ -396,7 +415,7 @@ export function queryProducts(o: ProductQuery): { rows: Product[]; total: number
   const page = Math.max(1, Math.floor(o.page ?? 1))
   const total = (db().prepare(`SELECT COUNT(*) AS n FROM products ${clause}`).get(...args) as { n: number }).n
   const only = onlyIds(o)
-  const order = only?.length ? `CASE id ${only.map((id, i) => `WHEN ${id} THEN ${i}`).join(" ")} END` : "id DESC"
+  const order = o.trashed ? "trashed_at DESC, id DESC" : only?.length ? `CASE id ${only.map((id, i) => `WHEN ${id} THEN ${i}`).join(" ")} END` : "id DESC"
   const rows = db()
     .prepare(`SELECT * FROM products ${clause} ORDER BY ${order} LIMIT ? OFFSET ?`)
     .all(...args, size, (page - 1) * size) as Product[]
@@ -406,7 +425,7 @@ export function queryProducts(o: ProductQuery): { rows: Product[]; total: number
 export function productCounts(): { total: number; pending: number; failed: number } {
   const r = db()
     .prepare(
-      "SELECT COUNT(*) AS total, COALESCE(SUM(cut_status = 'pending'), 0) AS pending, COALESCE(SUM(cut_status = 'failed'), 0) AS failed FROM products",
+      "SELECT COUNT(*) AS total, COALESCE(SUM(cut_status = 'pending'), 0) AS pending, COALESCE(SUM(cut_status = 'failed'), 0) AS failed FROM products WHERE trashed_at IS NULL",
     )
     .get() as { total: number; pending: number; failed: number }
   return r

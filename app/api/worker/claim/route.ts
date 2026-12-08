@@ -18,7 +18,7 @@ export async function POST(req: Request) {
       `UPDATE products SET cut_status = 'cutting', cut_by = ?, updated_at = ?
        WHERE id = (
          SELECT id FROM products
-         WHERE original_image IS NOT NULL
+         WHERE trashed_at IS NULL AND original_image IS NOT NULL
            AND (cut_status = 'pending' OR (cut_status = 'cutting' AND updated_at < ?))
          ORDER BY id LIMIT 1
        )

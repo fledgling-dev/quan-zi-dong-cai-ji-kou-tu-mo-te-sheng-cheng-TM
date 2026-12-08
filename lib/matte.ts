@@ -1,5 +1,5 @@
 import sharp from "./sharp-lazy"
-import { detectTone, extractInk } from "./compose"
+import { detectOriginalShirtTone, detectTone, extractInk } from "./compose"
 import type { Tone } from "./db"
 import { engineMatte, type MattingPrefs } from "./engine"
 import { getPrices, recordUsage } from "./ai-usage"
@@ -65,15 +65,7 @@ export async function matteImage(image: Buffer, prefs: MattingPrefs): Promise<Ma
 // The colour of the tee in the photo, judged from the centre where the shirt dominates the frame.
 async function shirtTone(original: Buffer, pref: MattingPrefs["shirt"]): Promise<Tone> {
   if (pref === "black" || pref === "white") return pref
-  const meta = await sharp(original).metadata()
-  const w = meta.width ?? 0
-  const h = meta.height ?? 0
-  if (!w || !h) return "white"
-  const { channels } = await sharp(original)
-    .extract({ left: Math.round(w * 0.2), top: Math.round(h * 0.2), width: Math.max(1, Math.round(w * 0.6)), height: Math.max(1, Math.round(h * 0.6)) })
-    .stats()
-  const lum = 0.2126 * channels[0].mean + 0.7152 * (channels[1]?.mean ?? channels[0].mean) + 0.0722 * (channels[2]?.mean ?? channels[0].mean)
-  return lum < 110 ? "black" : "white"
+  return (await detectOriginalShirtTone(original)) ?? "white"
 }
 
 // Applies the output options (long side / canvas, padding, background) to an already transparent print.

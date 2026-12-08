@@ -47,7 +47,7 @@ export async function dedupeOriginals(): Promise<{ inbox: number; products: numb
   await fillHash("inbox")
 
   const products = db()
-    .prepare("SELECT id, image_hash, qualified, model_image FROM products WHERE image_hash IS NOT NULL")
+    .prepare("SELECT id, image_hash, qualified, model_image FROM products WHERE trashed_at IS NULL AND image_hash IS NOT NULL")
     .all() as { id: number; image_hash: string; qualified: number; model_image: string | null }[]
   const best = new Map<string, (typeof products)[number]>()
   const score = (p: (typeof products)[number]) => p.qualified * 2 + (p.model_image ? 1 : 0)

@@ -1,5 +1,5 @@
 import crypto from "node:crypto"
-import { db, getSetting, now, setSetting, type Product } from "./db"
+import { db, getProduct, getSetting, now, setSetting, type Product } from "./db"
 import { extFromType, saveFile, removeFileRel, type FileKind } from "./files"
 import { describeNetworkError, fetchLicenseServer, publishImages, rememberPublicUrl } from "./public-images"
 import { productImageRels } from "./qualify"
@@ -75,11 +75,11 @@ async function callServer<T>(method: "GET" | "POST", path: string, body?: unknow
 }
 
 export function localReadyCount(): number {
-  return (db().prepare("SELECT COUNT(*) AS n FROM products WHERE cut_status = 'done' AND print_image IS NOT NULL").get() as { n: number }).n
+  return (db().prepare("SELECT COUNT(*) AS n FROM products WHERE trashed_at IS NULL AND cut_status = 'done' AND print_image IS NOT NULL").get() as { n: number }).n
 }
 
 export async function syncStatus() {
-  const base = { configured: syncConfigured(), localReady: localReadyCount(), localTotal: (db().prepare("SELECT COUNT(*) AS n FROM products").get() as { n: number }).n }
+  const base = { configured: syncConfigured(), localReady: localReadyCount(), localTotal: (db().prepare("SELECT COUNT(*) AS n FROM products WHERE trashed_at IS NULL").get() as { n: number }).n }
   if (!base.configured) return { ...base, remoteTotal: null as number | null, remoteError: "未登录：请用卡密登录后再同步" }
   try {
     const r = await callServer<{ total: number; maxRev: number }>("GET", "/api/sync/products?limit=0")
@@ -131,7 +131,7 @@ export type PushResult = { next: number; scanned: number; pushed: number; failed
 // 一次推一小批（按商品编号往后翻），界面循环调用并显示进度；已经传过图床的图直接复用链接。
 export async function pushChunk(after: number, limit = 20): Promise<PushResult> {
   const rows = db()
-    .prepare("SELECT * FROM products WHERE id > ? AND cut_status = 'done' AND print_image IS NOT NULL ORDER BY id LIMIT ?")
+    .prepare("SELECT * FROM products WHERE id > ? AND trashed_at IS NULL AND cut_status = 'done' AND print_image IS NOT NULL ORDER BY id LIMIT ?")
     .all(after, limit) as Product[]
   if (!rows.length) return { next: after, scanned: 0, pushed: 0, failed: 0, error: null, done: true }
 
@@ -140,6 +140,7 @@ export async function pushChunk(after: number, limit = 20): Promise<PushResult> 
   let failedCount = 0
   let error: string | null = null
   for (const p of rows) {
+    if (!getProduct(p.id)) continue
     const bad = productImageRels(p).find((r) => failed.has(r))
     const item = bad ? null : toItem(p, urls)
     if (!item) {
@@ -239,6 +240,13 @@ async function download(ctx: Ctx, kind: FileKind, id: number, url: string | null
 }
 
 function findLocal(item: SyncItem): Product | undefined {
+  const trashed = db().prepare(
+    `SELECT p.* FROM products p WHERE p.trashed_at IS NOT NULL
+      AND (p.image_hash = ? OR p.source_url = ? OR EXISTS (
+        SELECT 1 FROM public_urls u WHERE u.hash = 'rel:' || p.print_image AND u.url = ?
+      )) LIMIT 1`,
+  ).get(item.image_hash || null, item.source_url || null, item.images.print) as Product | undefined
+  if (trashed) return trashed
   if (item.image_hash) {
     const hit = db().prepare("SELECT * FROM products WHERE image_hash = ?").get(item.image_hash) as Product | undefined
     if (hit) return hit
@@ -268,6 +276,7 @@ type Outcome = "created" | "updated" | "skipped" | "failed"
 // 返回 created / updated / skipped / failed
 async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
   const local = findLocal(item)
+  if (local?.trashed_at) return "skipped"
   const img = item.images
   if (local) {
     const fields: Record<string, string | number | null> = {}
@@ -293,7 +302,7 @@ async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
     if (!local.original_image) fields.original_image = original
     if (!local.print_image) {
       fields.print_image = print
-      if (print) Object.assign(fields, { print_tone: item.print_tone, print_side: item.print_side, cut_status: "done" })
+      if (print) Object.assign(fields, { print_imported_at: now(), print_tone: item.print_tone, print_side: item.print_side, cut_status: "done" })
     }
     if (!local.model_image) fields.model_image = model
     if (Object.keys(merged).length !== Object.keys(have).length) fields.model_images = JSON.stringify(merged)
@@ -333,6 +342,7 @@ async function applyItem(ctx: Ctx, item: SyncItem): Promise<Outcome> {
     id,
     {
       print_image: print,
+      print_imported_at: now(),
       original_image: original,
       model_image: model,
       model_images: Object.keys(variants).length ? JSON.stringify(variants) : null,

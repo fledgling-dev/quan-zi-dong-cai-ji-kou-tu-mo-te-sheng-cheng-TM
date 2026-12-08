@@ -448,12 +448,12 @@ export function ProductCard({
           className="ml-auto text-destructive"
           disabled={!!busy}
           onClick={async () => {
-            if (!confirm("确定删除这条商品？")) return
+            if (!confirm("将这条商品移到垃圾箱？")) return
             await call(`/api/products/${p.id}`, "DELETE")
             onChange()
           }}
         >
-          删除
+          移到垃圾箱
         </Button>
       </div>
 

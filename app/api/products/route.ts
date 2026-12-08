@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
-import { deleteProducts } from "@/lib/library"
+import { deleteProducts, restoreProduct } from "@/lib/library"
 import { inboxCount } from "@/lib/inbox"
 import { syncBlankModels } from "@/lib/qualify"
 import {
@@ -15,6 +15,13 @@ import {
 import { ingestProduct, type IngestInput } from "@/lib/ingest"
 
 export const dynamic = "force-dynamic"
+
+export async function PATCH(req: Request) {
+  const body = await req.json().catch(() => null)
+  if (!body || !Number.isSafeInteger(body.restoreId)) return NextResponse.json({ error: "商品编号无效" }, { status: 400 })
+  if (!restoreProduct(body.restoreId)) return NextResponse.json({ error: "垃圾箱里没有这条商品" }, { status: 404 })
+  return NextResponse.json({ ok: true })
+}
 
 const CLEAR_LIBRARY_PASSWORD = "xiapu"
 
@@ -40,8 +47,11 @@ export async function GET(req: Request) {
   const tone = u.searchParams.get("tone") ?? ""
   const tryon = u.searchParams.get("tryon") ?? ""
   const onlyParam = u.searchParams.get("only")
+  const printFrom = u.searchParams.get("printFrom") ?? undefined
+  const printUntil = u.searchParams.get("printUntil") ?? undefined
   const only = onlyParam === null ? undefined : onlyParam.split(",").map(Number).filter(Number.isInteger)
-  const { rows, total } = queryProducts({ page, size, q, status, tone, tryon, only })
+  const scope = { q, status, tone, tryon, only, printFrom, printUntil, trashed: u.searchParams.get("trashed") === "1" }
+  const { rows, total } = queryProducts({ page, size, ...scope })
   return NextResponse.json({
     products: rows,
     total,
@@ -54,7 +64,7 @@ export async function GET(req: Request) {
     settings: getSettings(),
     accessKey: getAccessKey(),
     ...(u.searchParams.get("ids") === "1"
-      ? { allIds: productIds({ q, status, tone, tryon, only, hasPrint: u.searchParams.get("printed") === "1" }) }
+      ? { allIds: productIds({ ...scope, hasPrint: u.searchParams.get("printed") === "1" }) }
       : {}),
   })
 }

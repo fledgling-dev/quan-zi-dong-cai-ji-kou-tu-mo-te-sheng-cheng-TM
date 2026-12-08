@@ -35,6 +35,7 @@ async function ingestPrint(
     const rel = await saveFile("print", id, image.buf, extFromType(image.type, input.imageUrl))
     updateProduct(id, {
       print_image: rel,
+      print_imported_at: now(),
       print_tone: await detectTone(image.buf),
       image_hash: hash,
       cut_status: "done",

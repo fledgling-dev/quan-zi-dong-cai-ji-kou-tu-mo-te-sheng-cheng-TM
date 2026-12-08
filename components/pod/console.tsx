@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { GARMENTS } from "@/lib/garments"
-import { call, fetcher, LANGS, useCustomGarments, type Overview } from "./api"
+import { call, fetcher, fileUrl, LANGS, useCustomGarments, type Overview } from "./api"
 import { AddProduct } from "./add-product"
 import { BatchTryOn } from "./batch-tryon"
 import { CollectorControl, CollectorData } from "./collector-control"
@@ -20,11 +20,12 @@ import { SloganBgm } from "./slogan-bgm"
 import { TemuExport, TemuExportStatusBar } from "./temu-export"
 import { TitleBankPanel } from "./title-bank-panel"
 
-type Tab = "inbox" | "products" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
+type Tab = "inbox" | "products" | "trash" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
 
 const TABS: { id: Tab; label: string }[] = [
   { id: "inbox", label: "收集箱" },
   { id: "products", label: "商品库" },
+  { id: "trash", label: "垃圾箱" },
   { id: "matting", label: "抠图工具" },
   { id: "titles", label: "标题库" },
   { id: "models", label: "模特库" },
@@ -47,11 +48,15 @@ const STATUS_FILTERS = [
 
 export function Console() {
   const [tab, setTab] = useState<Tab>("products")
+  const [trashPage, setTrashPage] = useState(1)
+  const [restoring, setRestoring] = useState<number | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [page, setPage] = useState(1)
   const [q, setQ] = useState("")
   const [status, setStatus] = useState("")
   const [tone, setTone] = useState("")
+  const [printStartDate, setPrintStartDate] = useState("")
+  const [printEndDate, setPrintEndDate] = useState("")
   const [tryGarment, setTryGarment] = useState("")
   const tryon = tryGarment
   const [similar, setSimilar] = useState<{ name: string; preview: string; hits: { id: number; score: number }[] } | null>(null)
@@ -60,10 +65,34 @@ export function Console() {
   const imageInput = useRef<HTMLInputElement>(null)
   const only = similar ? similar.hits.filter((h) => h.score >= minScore).map((h) => h.id) : null
   const onlyQuery = only ? `&only=${only.join(",")}` : ""
-  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tone=${tone}&tryon=${encodeURIComponent(tryon)}${onlyQuery}`
+  const start = printStartDate ? new Date(`${printStartDate}T00:00:00`) : null
+  const end = printEndDate ? new Date(`${printEndDate}T00:00:00`) : null
+  if (end) end.setDate(end.getDate() + 1)
+  const printFrom = start?.toISOString()
+  const printUntil = end?.toISOString()
+  const dateQuery = (printFrom ? `&printFrom=${encodeURIComponent(printFrom)}` : "")
+    + (printUntil ? `&printUntil=${encodeURIComponent(printUntil)}` : "")
+  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tone=${tone}&tryon=${encodeURIComponent(tryon)}${onlyQuery}${dateQuery}`
   const key = `/api/products?page=${page}&size=${PAGE_SIZE}${scopeQuery}`
   useCustomGarments()
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
+  const { data: trash, mutate: refreshTrash } = useSWR<Overview>(
+    tab === "trash" ? `/api/products?trashed=1&page=${trashPage}&size=${PAGE_SIZE}` : null,
+    fetcher,
+  )
+
+  async function restore(id: number) {
+    setRestoring(id)
+    try {
+      await call("/api/products", "PATCH", { restoreId: id })
+      if (trash?.products.length === 1 && trashPage > 1) setTrashPage(trashPage - 1)
+      await Promise.all([mutate(), refreshTrash()])
+    } catch (error) {
+      alert(error instanceof Error ? error.message : "恢复失败")
+    } finally {
+      setRestoring(null)
+    }
+  }
 
   const { data: fpStatus, mutate: refreshFp } = useSWR<{ total: number; pending: number }>(
     "/api/products/similar/index",
@@ -146,7 +175,7 @@ export function Console() {
       const res = await fetch("/api/export/prints", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tone, tryon, only: only ?? undefined }),
+        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tone, tryon, only: only ?? undefined, printFrom, printUntil }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "导出失败")
       const url = URL.createObjectURL(await res.blob())
@@ -175,7 +204,7 @@ export function Console() {
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const onlineSubs = devices.filter((d) => d.role === "sub" && Date.now() - new Date(d.last_seen).getTime() < 30000).length
   const pageAllSelected = products.length > 0 && products.every((p) => selected.has(p.id))
-  const unfiltered = !q && !status && !tone && !tryon && !similar
+  const unfiltered = !q && !status && !tone && !tryon && !similar && !printStartDate && !printEndDate
   const tryGarments = GARMENTS.filter((g) => blankModels.some((m) => m.garment === g.id))
 
   const saveSettings = async (patch: Partial<typeof settings>) => {
@@ -320,6 +349,46 @@ export function Console() {
               <option value="black">黑色 T 恤</option>
               <option value="white">白色 T 恤</option>
             </select>
+            <div role="group" aria-label="印花入库日期范围" className="flex flex-wrap items-center gap-2 text-muted-foreground">
+              印花入库日期
+              <input
+                type="date"
+                aria-label="印花入库开始日期"
+                value={printStartDate}
+                onChange={(e) => {
+                  const date = e.target.value
+                  setPrintStartDate(date)
+                  if (date && printEndDate && date > printEndDate) setPrintEndDate(date)
+                  setPage(1)
+                  setSelected(new Set())
+                }}
+                className="h-8 rounded-md border border-input bg-background px-2 text-foreground"
+              />
+              <span>至</span>
+              <input
+                type="date"
+                aria-label="印花入库结束日期"
+                value={printEndDate}
+                onChange={(e) => {
+                  const date = e.target.value
+                  setPrintEndDate(date)
+                  if (date && printStartDate && date < printStartDate) setPrintStartDate(date)
+                  setPage(1)
+                  setSelected(new Set())
+                }}
+                className="h-8 rounded-md border border-input bg-background px-2 text-foreground"
+              />
+            </div>
+            {(printStartDate || printEndDate) && (
+              <button type="button" className="text-muted-foreground underline" onClick={() => {
+                setPrintStartDate("")
+                setPrintEndDate("")
+                setPage(1)
+                setSelected(new Set())
+              }}>
+                清除日期
+              </button>
+            )}
             <span className="text-muted-foreground">按模特试穿图搜：</span>
             <select
               aria-label="按试穿款式搜索"
@@ -460,9 +529,9 @@ export function Console() {
                   variant="outline"
                   className="text-destructive"
                   disabled={selected.size === 0}
-                  onClick={() => removeProducts({ ids: [...selected] }, `确定删除选中的 ${selected.size} 条商品？`)}
+                  onClick={() => removeProducts({ ids: [...selected] }, `将选中的 ${selected.size} 条商品移到垃圾箱？`)}
                 >
-                  删除选中
+                  移到垃圾箱
                 </Button>
                 <Button
                   size="sm"
@@ -491,7 +560,7 @@ export function Console() {
                   className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
                 >
                   <label htmlFor="clear-password" className="text-destructive">
-                    将删除全部 {counts.total} 条商品及其图片，不可恢复。请输入密码确认：
+                    将全部 {counts.total} 条商品移到垃圾箱。请输入密码确认：
                   </label>
                   <input
                     id="clear-password"
@@ -561,6 +630,42 @@ export function Console() {
         </>
       )}
 
+      {tab === "trash" && (
+        <section aria-label="垃圾箱" className="space-y-3">
+          {!trash ? <p className="text-sm text-muted-foreground">加载中…</p> : trash.total === 0 ? (
+            <p className="text-sm text-muted-foreground">垃圾箱为空。</p>
+          ) : (
+            <>
+              <p className="text-sm text-muted-foreground">垃圾箱共 {trash.total} 条</p>
+              <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {trash.products.map((p) => {
+                  const image = fileUrl(p.print_image ?? p.original_image)
+                  return (
+                    <li key={p.id} className="flex items-center gap-3 rounded-lg border p-3">
+                      {image && (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={image} alt="印花预览" loading="lazy" className="size-16 rounded bg-muted object-contain" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm">{p.new_title || p.original_title || `商品 #${p.id}`}</p>
+                        <p className="text-xs text-muted-foreground">#{p.id} · {p.trashed_at && new Date(p.trashed_at).toLocaleString()}</p>
+                      </div>
+                      <Button size="sm" variant="outline" disabled={restoring !== null} onClick={() => restore(p.id)}>
+                        {restoring === p.id ? "恢复中…" : "恢复"}
+                      </Button>
+                    </li>
+                  )
+                })}
+              </ul>
+              <div className="flex items-center justify-center gap-3 text-sm">
+                <Button size="sm" variant="outline" disabled={trashPage <= 1} onClick={() => setTrashPage(trashPage - 1)}>上一页</Button>
+                <span>{trashPage} / {Math.ceil(trash.total / PAGE_SIZE)}</span>
+                <Button size="sm" variant="outline" disabled={trashPage * PAGE_SIZE >= trash.total} onClick={() => setTrashPage(trashPage + 1)}>下一页</Button>
+              </div>
+            </>
+          )}
+        </section>
+      )}
       {tab === "matting" && <MattingTool onSaved={() => mutate()} />}
       {tab === "titles" && <TitleBankPanel />}
       {tab === "models" && <ModelsPanel models={blankModels} products={products} onChange={() => mutate()} />}

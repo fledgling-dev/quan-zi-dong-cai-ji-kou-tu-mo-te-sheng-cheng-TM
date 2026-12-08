@@ -1,36 +1,33 @@
-import { db, type Product } from "./db"
-import { removeFileRel } from "./files"
+import { db, now } from "./db"
 
-// Removes products and their stored images (blank models are shared and stay).
 export async function deleteProducts(scope: { ids?: number[]; status?: "failed" | "all" }): Promise<number> {
-  let rows: Pick<Product, "id" | "original_image" | "print_image" | "model_image">[]
+  const database = db()
+  const ts = now()
   if (scope.ids?.length) {
-    const marks = scope.ids.map(() => "?").join(",")
-    rows = db()
-      .prepare(`SELECT id, original_image, print_image, model_image FROM products WHERE id IN (${marks})`)
-      .all(...scope.ids) as typeof rows
-  } else if (scope.status === "failed") {
-    rows = db()
-    .prepare(
-      // 抠图失败的，以及导入中途出错留下的空壳（原主图和印花都没有，且不是刚刚才建的）
-      `SELECT id, original_image, print_image, model_image FROM products
-       WHERE cut_status = 'failed'
-          OR (original_image IS NULL AND print_image IS NULL AND created_at < ?)`,
-    )
-    .all(new Date(Date.now() - 10 * 60 * 1000).toISOString()) as typeof rows
-  } else if (scope.status === "all") {
-    rows = db().prepare("SELECT id, original_image, print_image, model_image FROM products").all() as typeof rows
-  } else {
-    return 0
+    const move = database.prepare("UPDATE products SET trashed_at = ? WHERE id = ? AND trashed_at IS NULL")
+    database.exec("BEGIN")
+    try {
+      let count = 0
+      for (const id of new Set(scope.ids)) count += Number(move.run(ts, id).changes)
+      database.exec("COMMIT")
+      return count
+    } catch (error) {
+      database.exec("ROLLBACK")
+      throw error
+    }
   }
-  if (!rows.length) return 0
+  if (scope.status === "failed") {
+    return Number(database.prepare(
+      `UPDATE products SET trashed_at = ? WHERE trashed_at IS NULL
+       AND (cut_status = 'failed' OR (original_image IS NULL AND print_image IS NULL AND created_at < ?))`,
+    ).run(ts, new Date(Date.now() - 10 * 60 * 1000).toISOString()).changes)
+  }
+  if (scope.status === "all") {
+    return Number(database.prepare("UPDATE products SET trashed_at = ? WHERE trashed_at IS NULL").run(ts).changes)
+  }
+  return 0
+}
 
-  const del = db().prepare("DELETE FROM products WHERE id = ?")
-  for (const r of rows) del.run(r.id)
-  await Promise.all(
-    rows.flatMap((r) =>
-      [r.original_image, r.print_image, r.model_image].filter((f): f is string => !!f).map((f) => removeFileRel(f)),
-    ),
-  )
-  return rows.length
+export function restoreProduct(id: number): boolean {
+  return Boolean(db().prepare("UPDATE products SET trashed_at = NULL WHERE id = ? AND trashed_at IS NOT NULL").run(id).changes)
 }

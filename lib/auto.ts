@@ -2,7 +2,7 @@ import { db, getProduct, getSettings, now, updateProduct, type Tone } from "./db
 import { engineHealth, getMattingConfig } from "./engine"
 import { matteImage } from "./matte"
 import { readFileRel, saveFile } from "./files"
-import { detectTone } from "./compose"
+import { detectOriginalShirtTone, detectTone } from "./compose"
 import { runAutoModel, runTitle } from "./pipeline"
 
 const HOST = "主机"
@@ -19,7 +19,7 @@ function claimNext(): { id: number; original_image: string } | undefined {
       `UPDATE products SET cut_status = 'cutting', cut_by = ?, updated_at = ?
        WHERE id = (
          SELECT id FROM products
-         WHERE original_image IS NOT NULL AND cut_status = 'pending'
+         WHERE trashed_at IS NULL AND original_image IS NOT NULL AND cut_status = 'pending'
          ORDER BY id LIMIT 1
        )
        RETURNING id, original_image`,
@@ -31,8 +31,12 @@ function claimNext(): { id: number; original_image: string } | undefined {
 async function processOne(job: { id: number; original_image: string }): Promise<"ok" | "engine-down"> {
   const started = Date.now()
   let cut: Awaited<ReturnType<typeof matteImage>>
+  const prefs = getMattingConfig().prefs
+  let originalTone: Tone | undefined
   try {
-    cut = await matteImage(await readFileRel(job.original_image), getMattingConfig().prefs)
+    const original = await readFileRel(job.original_image)
+    originalTone = prefs.shirt === "auto" ? await detectOriginalShirtTone(original).catch(() => undefined) : prefs.shirt
+    cut = await matteImage(original, originalTone ? { ...prefs, shirt: originalTone } : prefs)
   } catch (e) {
     const msg = message(e)
     if (msg.includes("连不上") || msg.includes("未启动")) {
@@ -45,7 +49,7 @@ async function processOne(job: { id: number; original_image: string }): Promise<
 
   const rel = await saveFile("print", job.id, cut.png, "png")
   const tone: Tone =
-    cut.shirt === "black" || cut.shirt === "white" ? cut.shirt : await detectTone(cut.png)
+    originalTone ?? (cut.shirt === "black" || cut.shirt === "white" ? cut.shirt : await detectTone(cut.png))
   updateProduct(job.id, {
     print_image: rel,
     print_tone: tone,

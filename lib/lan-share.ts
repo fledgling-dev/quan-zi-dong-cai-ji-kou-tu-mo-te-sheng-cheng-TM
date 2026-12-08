@@ -42,7 +42,7 @@ export type ManifestItem = SyncItem & { pub: Record<string, string> }
 // 共享方：按商品编号往后翻，每个商品带上图片在本机的相对路径，以及这些图已有的图床链接。
 export function manifestPage(after: number, limit = PAGE) {
   const rows = db()
-    .prepare("SELECT * FROM products WHERE id > ? AND cut_status = 'done' AND print_image IS NOT NULL ORDER BY id LIMIT ?")
+    .prepare("SELECT * FROM products WHERE id > ? AND trashed_at IS NULL AND cut_status = 'done' AND print_image IS NOT NULL ORDER BY id LIMIT ?")
     .all(after, limit) as Product[]
   const items: ManifestItem[] = []
   for (const p of rows) {

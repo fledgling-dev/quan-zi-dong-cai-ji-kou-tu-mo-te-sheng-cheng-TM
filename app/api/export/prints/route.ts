@@ -5,7 +5,7 @@ import { readFileRel } from "@/lib/files"
 
 export const maxDuration = 300
 
-type Body = { ids?: number[]; q?: string; status?: string; tone?: string; tryon?: string; only?: number[] }
+type Body = { ids?: number[]; q?: string; status?: string; tone?: string; tryon?: string; only?: number[]; printFrom?: string; printUntil?: string }
 
 // 导出抠出的印花原图给货盘印刷：传 ids 导出选中的，否则导出当前搜索条件下全部已抠图的商品。
 export async function POST(req: Request) {
@@ -13,7 +13,7 @@ export async function POST(req: Request) {
   const ids =
     Array.isArray(body.ids) && body.ids.length
       ? body.ids.map(Number).filter(Number.isFinite)
-      : productIds({ q: body.q, status: body.status, tone: body.tone, tryon: body.tryon, only: body.only, hasPrint: true })
+      : productIds({ q: body.q, status: body.status, tone: body.tone, tryon: body.tryon, only: body.only, printFrom: body.printFrom, printUntil: body.printUntil, hasPrint: true })
 
   const files: Record<string, [Uint8Array, { level: 0 }]> = {}
   for (const id of ids) {

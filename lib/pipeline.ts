@@ -1,5 +1,5 @@
 import { db, getProduct, getSettings, now, updateProduct, type BlankModel, type Side, type Tone } from "./db"
-import { aiApplier, composeDualOnModels, composeOnModel, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
+import { aiApplier, composeDualOnModels, composeOnModel, detectOriginalShirtTone, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import type { ImageProvider } from "./ai-image"
 import { hashBuffer, readFileRel, removeFileRel, saveFile } from "./files"
 import { COLOR_NAMES, DEFAULT_GARMENT, garmentOf, modelColor, toneColor } from "./garments"
@@ -21,7 +21,10 @@ export function resolveLang(site: string, productLang: string): string {
 export async function runTone(id: number): Promise<Tone> {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
-  const tone = await detectTone(await readFileRel(p.print_image))
+  const originalTone = p.original_image
+    ? await readFileRel(p.original_image).then(detectOriginalShirtTone).catch(() => undefined)
+    : undefined
+  const tone = originalTone ?? await detectTone(await readFileRel(p.print_image))
   updateProduct(id, { print_tone: tone })
   return tone
 }
@@ -214,7 +217,7 @@ export async function runPrintAi(id: number, mode: PrintAiMode, opts: { lang?: s
     original: p.original_image ? await readFileRel(p.original_image) : null,
   })
   const rel = await saveFile("print", id, png, "png")
-  updateProduct(id, { print_image: rel, print_tone: await detectTone(png), cut_by: mode === "repair" ? "AI 修复" : "AI 二创", pipeline_error: null, qualified: 0 })
+  updateProduct(id, { print_image: rel, print_tone: p.original_image ? tone : await detectTone(png), cut_by: mode === "repair" ? "AI 修复" : "AI 二创", pipeline_error: null, qualified: 0 })
   dropUnused(id, [p.print_image])
   if (mode === "remix") await runTitle(id, opts.lang)
   await runModel(id, { modelId: p.model_id })
