@@ -153,10 +153,13 @@ function ModelItem({ m, previewProduct, onChange }: { m: BlankModel; previewProd
           if (!previewProduct) return
           setSettling(true)
           try {
-            await call(`/api/products/${previewProduct}/run`, "POST", { step: "model", modelId: m.id, provider: currentProviderChoice() })
+            const provider = currentProviderChoice()
+            await call(`/api/products/${previewProduct}/run`, "POST", { step: "model", modelId: m.id, provider, localOnly: !provider })
             setSaved(true)
             setTimeout(() => setSaved(false), 2500)
             onChange()
+          } catch (error) {
+            alert(error instanceof Error ? error.message : "生成试穿图失败")
           } finally {
             setSettling(false)
           }
@@ -293,7 +296,7 @@ export function ModelsPanel({ models, products, onChange }: { models: BlankModel
           <option value="male">男模特</option>
           <option value="female">女模特</option>
         </select>
-        <ImageProviderSelect />
+        <ImageProviderSelect local />
         {(
           [
             ["front", "AI 生成正面", true],

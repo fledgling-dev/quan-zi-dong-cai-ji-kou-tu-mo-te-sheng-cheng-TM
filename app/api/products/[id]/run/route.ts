@@ -21,6 +21,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     targets?: string[]
     instruction?: string
     provider?: string
+    localOnly?: boolean
   }
   const provider = parseImageProvider(body.provider)
 
@@ -39,7 +40,7 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     } else if (body.step === "title") {
       await runTitle(id, body.lang, provider)
     } else if (body.step === "model") {
-      await runModel(id, { modelId: body.modelId, provider })
+      await runModel(id, { modelId: body.modelId, provider, localOnly: body.localOnly === true })
     } else if (body.step === "models") {
       const targets = parseTargets(JSON.stringify([...(body.targets ?? []), ...(body.modelIds ?? [])]))
       if (!targets.length) throw new Error("请至少选一个款式颜色")

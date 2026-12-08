@@ -302,12 +302,6 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
                 </Field>
               </>
             )}
-            <Field label="印花四周底色">
-              <select className={inputCls} value={prefs.fill} onChange={(e) => patch({ fill: e.target.value as MattingPrefs["fill"] })}>
-                <option value="shirt">跟衣服一致：黑 T 留黑，白 T 留白</option>
-                <option value="transparent">透明</option>
-              </select>
-            </Field>
             <Field label="印花四周边距（像素）">
               <input className={inputCls} type="number" min={0} max={500} value={prefs.padding} onChange={(e) => patch({ padding: Number(e.target.value) })} />
             </Field>

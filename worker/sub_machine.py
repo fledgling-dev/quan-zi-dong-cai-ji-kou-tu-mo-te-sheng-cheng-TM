@@ -238,6 +238,7 @@ def serve(engine: Engine, port: int) -> ThreadingHTTPServer:
 
 
 def worker_loop(engine: Engine, args: argparse.Namespace, opts: JobOptions) -> None:
+    opts.output.fill = "transparent"
     host = args.host.rstrip("/")
     headers = {"x-pod-key": args.key}
     http = requests.Session()

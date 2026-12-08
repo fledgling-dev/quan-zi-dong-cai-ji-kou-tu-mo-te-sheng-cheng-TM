@@ -5,7 +5,21 @@ import type { Tone } from "./db"
 
 export type PrintAiMode = "repair" | "remix" | "extract"
 
+const EXTRACT_PROMPT = `1、忠实保留原设计的构图、比例、轮廓、颜色、文字及元素之间的位置关系，不重新设计，不添加内容。
+2、区分设计本身的视觉效果与产品、拍摄造成的影响：保留属于原设计的纹理、渐变、明暗及透明效果；去除产品材质、褶皱、反光、环境光照、投影和透视变形。
+3、原设计中的均匀色块还原为均匀颜色，不将产品表面的明暗变化带入图案，不新增渐变或阴影。如果出现透明镂空的部分保留，不填充其他颜色。
+4、未被印花覆盖、露出产品底色的位置设为透明，包括图案外围及内部空隙；属于印花自身的颜色应保留，不根据某一种颜色统一删除。
+5、边缘忠实于原设计，不新增描边、色带、光晕、倒角或厚度。仅保留必要的抗锯齿过渡，不将产品底色混入边缘。
+6、图案中的文字只在能够辨认时忠实保留；无法辨认时不要编造。
+
+输出要求：
+1、只保留印花部分，移除衣服、吊牌、背景、页面上的品牌标志和其他文字。
+2、图案居中，完整显示，四周保留少量透明留白。
+3、使用真正的透明背景，输出带 Alpha 通道的 PNG；不要绘制棋盘格背景。
+4、边缘清楚自然，无黑边、灰色杂边、阴影、发光、立体效果或衣服材质。`
+
 function prompt(mode: PrintAiMode, tone: Tone, hasOriginal: boolean, hasPrint: boolean, instruction?: string): string {
+  if (mode === "extract") return EXTRACT_PROMPT
   const bg = tone === "black" ? "pure solid black (#000000)" : "pure solid white (#FFFFFF)"
   const refs =
     hasOriginal && hasPrint
@@ -18,14 +32,6 @@ function prompt(mode: PrintAiMode, tone: Tone, hasOriginal: boolean, hasPrint: b
     "No T-shirt, no fabric, no wrinkles, no hanger, no model, no mockup, no shadow, no frame, no watermark, no border, no checkerboard.",
     "Keep the colours vivid and the edges clean and sharp.",
   ].join(" ")
-  if (mode === "extract") {
-    return [
-      refs,
-      "Extract the complete printed artwork from the photo and redraw it as a flat print file: keep the same subject, composition, lettering, spelling, colours and halftone or line style, fill in any part hidden by folds, hands or cropping, and remove the shirt, wrinkles, shadows, labels and background.",
-      "Do not add or change anything.",
-      layout,
-    ].join(" ")
-  }
   if (mode === "repair") {
     return [
       refs,
@@ -43,8 +49,7 @@ function prompt(mode: PrintAiMode, tone: Tone, hasOriginal: boolean, hasPrint: b
   ].join(" ")
 }
 
-// Sends the original photo and the current cutout to the selected image model, asks for the artwork on a flat
-// tee-coloured background, then keys that background out so only the ink stays.
+// Extraction requires native transparency. Repair and remix retain their existing colour-key workflow.
 export async function aiPrint(opts: {
   mode: PrintAiMode
   tone: Tone
@@ -71,6 +76,15 @@ export async function aiPrint(opts: {
     provider: opts.provider,
   })
   if (opts.meter) opts.meter.cost += result.cost
-  const flat = await sharp(result.image).png().toBuffer()
-  return extractInk(flat)
+  const output = sharp(result.image)
+  if (opts.mode !== "extract") return extractInk(await output.png().toBuffer())
+
+  const meta = await output.metadata()
+  const { channels } = await output.stats()
+  const alpha = meta.hasAlpha ? channels.at(-1) : undefined
+  if (!alpha || alpha.min > 16) {
+    throw new Error("云端抠图没有返回透明背景。请重试，或切换到「仅本地 U2-Net」。")
+  }
+  if (alpha.max <= 24) throw new Error("云端抠图返回了空白透明图，请重试。")
+  return output.png().toBuffer()
 }

@@ -54,7 +54,7 @@ async function composeColor(
   id: number,
   garment: string,
   color: string,
-  opts: { modelId?: number | null; chosen?: BlankModel; provider?: ImageProvider } = {},
+  opts: { modelId?: number | null; chosen?: BlankModel; provider?: ImageProvider; localOnly?: boolean } = {},
 ) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
@@ -63,13 +63,15 @@ async function composeColor(
   let jpg: Buffer
   let usedIds: number[]
   // 选了模型就让该模型的 API 真正生成贴好印花的图；没选（provider 为空）才在本机合成。
-  const apply = opts.provider ? aiApplier(opts.provider) : composeOnModel
+  const apply = opts.provider && !opts.localOnly ? aiApplier(opts.provider) : composeOnModel
+  const pick = async (side: Side) => {
+    const model = (opts.chosen?.side === side ? opts.chosen : undefined) ?? pickBlankModel(garment, color, side, opts.modelId)
+    if (model) return model
+    if (opts.localOnly) throw new Error(`本机合成缺少${color}${side === "front" ? "正面" : "背面"}的空白模特，请先在模特库添加照片。`)
+    return generateBlankModel(garment, color, side, "male", opts.provider)
+  }
   if (garmentOf(garment).dual) {
     // 双面款：背面模特放大印花，右下角圆形小图是正面模特 + 小印花；两个面缺哪个就先生成哪个。
-    const pick = async (side: Side) =>
-      (opts.chosen?.side === side ? opts.chosen : undefined) ??
-      pickBlankModel(garment, color, side, opts.modelId) ??
-      (await generateBlankModel(garment, color, side, "male", opts.provider))
     const back = await pick("back")
     const front = await pick("front")
     blank = back
@@ -81,7 +83,7 @@ async function composeColor(
       : (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front")
         ? (p.print_side ?? (await runSide(id)))
         : "front"
-    blank = opts.chosen ?? pickBlankModel(garment, color, side, opts.modelId) ?? (await generateBlankModel(garment, color, side, "male", opts.provider))
+    blank = await pick(side)
     jpg = await apply(blank, print)
     usedIds = [blank.id]
   }
@@ -106,13 +108,13 @@ function dropUnused(id: number, rels: (string | null | undefined)[]) {
   for (const rel of new Set(rels)) if (rel && !used.has(rel)) void removeFileRel(rel)
 }
 
-export async function runModel(id: number, opts: { modelId?: number | null; provider?: ImageProvider } = {}) {
+export async function runModel(id: number, opts: { modelId?: number | null; provider?: ImageProvider; localOnly?: boolean } = {}) {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   // 指定了模特就严格按它的款式、颜色、正反面合成；没指定才按印花深浅自动选黑/白短袖
   const chosen = chosenModel(opts.modelId)
   if (chosen) {
-    const { rel, blankId, replaced } = await composeColor(id, chosen.garment, modelColor(chosen), { chosen, provider: opts.provider })
+    const { rel, blankId, replaced } = await composeColor(id, chosen.garment, modelColor(chosen), { ...opts, chosen })
     updateProduct(id, { model_image: rel, model_id: blankId, pipeline_error: null })
     dropUnused(id, [replaced, p.model_image])
     return

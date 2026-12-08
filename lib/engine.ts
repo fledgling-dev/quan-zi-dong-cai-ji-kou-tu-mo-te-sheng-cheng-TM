@@ -39,7 +39,7 @@ export const DEFAULT_MATTING_PREFS: MattingPrefs = {
   canvas: "4500x5400",
   align: "center",
   padding: 20,
-  fill: "shirt",
+  fill: "transparent",
 }
 
 export function getMattingConfig() {
