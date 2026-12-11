@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { Button, buttonVariants } from "@/components/ui/button"
 import type { Device } from "@/lib/db"
-import { ImageHostPanel } from "./imagehost-panel"
+
 import { StoragePanel } from "./storage-panel"
 
 function CopyBlock({ label, value }: { label: string; value: string }) {
@@ -36,7 +36,7 @@ function ago(iso: string) {
   return `${Math.round(s / 3600)} 小时前`
 }
 
-export function SetupPanel({ devices, accessKey }: { devices: Device[]; accessKey: string }) {
+export function SetupPanel({ devices, accessKey, openApi }: { openApi:()=>void; devices: Device[]; accessKey: string }) {
   const [origin] = useState(() => (typeof window === "undefined" ? "" : window.location.origin))
   const isLocal = /localhost|127\.0\.0\.1/.test(origin)
 
@@ -46,7 +46,7 @@ export function SetupPanel({ devices, accessKey }: { devices: Device[]; accessKe
         <StoragePanel />
       </div>
       <div className="lg:col-span-2">
-        <ImageHostPanel />
+        <Button variant="outline" onClick={openApi}>API 设置 · 图床令牌与测试上传 →</Button>
       </div>
       <div className="flex flex-col gap-5 rounded-xl border border-border bg-card p-5">
         <h2 className="text-base font-semibold">主机连接信息</h2>

@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer, webFrame } = require('electron')
 
+if (process.isMainFrame && location.origin === 'https://www.ipoddy.cn') {
+  contextBridge.exposeInIsolatedWorld(1001, 'lingtuPrint', {
+    request: (message) => ipcRenderer.invoke('lingtu-print:request', message),
+  })
+}
+
 const boot = ipcRenderer.sendSync('gm:bootstrap')
 
 if (boot) {
@@ -69,3 +75,4 @@ if (boot) {
   if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', inject, { once: true })
   else inject()
 }
+

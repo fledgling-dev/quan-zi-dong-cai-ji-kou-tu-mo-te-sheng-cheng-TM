@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 import sharp from "sharp"
 import { setSetting } from "@/lib/db"
-import { superbedToken, superbedUsage, uploadToSuperbed } from "@/lib/public-images"
+import { uploadProvider, superbedToken, superbedUsage, uploadToSuperbed } from "@/lib/public-images"
 
 export const dynamic = "force-dynamic"
 export const maxDuration = 90
@@ -10,7 +10,7 @@ function status() {
   const token = superbedToken()
   const license = Boolean(process.env.TM_LICENSE_KEY && process.env.TM_LICENSE_SERVERS)
   return {
-    provider: token ? "superbed" : license ? "license" : "none",
+    provider: uploadProvider()==="superbed" ? (token ? "superbed" : "none") : license ? "license" : "none",
     hasToken: Boolean(token),
     tokenTail: token ? token.slice(-4) : "",
     fromEnv: Boolean(process.env.SUPERBED_TOKEN),

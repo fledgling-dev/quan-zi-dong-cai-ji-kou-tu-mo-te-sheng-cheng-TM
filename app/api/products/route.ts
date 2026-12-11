@@ -54,7 +54,7 @@ export async function GET(req: Request) {
   const printFrom = u.searchParams.get("printFrom") ?? undefined
   const printUntil = u.searchParams.get("printUntil") ?? undefined
   const only = onlyParam === null ? undefined : onlyParam.split(",").map(Number).filter(Number.isInteger)
-  const scope = { q, status, tone, tryon, only, printFrom, printUntil, trashed: u.searchParams.get("trashed") === "1" }
+  const scope = { resolution:u.searchParams.get("resolution")||"", minWidth:Number(u.searchParams.get("minWidth")), q, status, tone, tryon, only, printFrom, printUntil, trashed: u.searchParams.get("trashed") === "1" }
   const { rows, total } = queryProducts({ page, size, ...scope })
   return NextResponse.json({
     products: rows,

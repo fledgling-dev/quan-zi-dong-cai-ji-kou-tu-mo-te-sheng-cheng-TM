@@ -1,3 +1,4 @@
+import { parseModelAttributes } from "@/lib/model-attributes"
 import sharp from "@/lib/sharp-lazy"
 import { NextResponse } from "next/server"
 import { db, now } from "@/lib/db"
@@ -13,6 +14,7 @@ export async function POST(req: Request) {
   const form = await req.formData()
   const colorField = String(form.get("color") || "auto")
   const garment = garmentOf(String(form.get("garment") || DEFAULT_GARMENT))
+  const attributes = JSON.stringify(parseModelAttributes(form.get("title_attributes")))
   const side = form.get("side") === "back" ? "back" : "front"
   const spot = side === "back" ? garment.back : garment.front
   const files = form.getAll("files").filter((f): f is File => f instanceof File)
@@ -36,8 +38,8 @@ export async function POST(req: Request) {
       const tone = picked ? (picked.dark ? "black" : "white") : await detectShirtTone(jpeg)
       const color = picked ? picked.name : toneColor(tone)
       const info = db()
-        .prepare("INSERT INTO blank_models (tone, side, garment, color, image, name, source, py, pw, created_at) VALUES (?, ?, ?, ?, '', ?, 'upload', ?, ?, ?)")
-        .run(tone, side, garment.id, color, file.name.replace(/\.[^.]+$/, "").slice(0, 40), spot.py, spot.pw, now())
+        .prepare("INSERT INTO blank_models (tone, side, garment, color, image, name, source, py, pw, created_at, title_attributes) VALUES (?, ?, ?, ?, '', ?, 'upload', ?, ?, ?, ?)")
+        .run(tone, side, garment.id, color, file.name.replace(/\.[^.]+$/, "").slice(0, 40), spot.py, spot.pw, now(), attributes)
       const id = Number(info.lastInsertRowid)
       db().prepare("UPDATE blank_models SET image = ?, hash = ? WHERE id = ?").run(await saveFile("blank", id, jpeg, "jpg"), hash, id)
       added.push(id)

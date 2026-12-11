@@ -1,12 +1,13 @@
 import { db, getSetting, now, setSetting } from "./db"
 
-export type AiProvider = "google" | "qwen" | "seedream" | "volc"
+export type AiProvider = "google" | "qwen" | "relay" | "seedream" | "volc"
 
-export const PROVIDERS: AiProvider[] = ["google", "qwen", "seedream", "volc"]
+export const PROVIDERS: AiProvider[] = ["google", "qwen", "relay", "seedream", "volc"]
 
 export const PROVIDER_LABEL: Record<AiProvider, string> = {
   google: "Google Gemini",
   qwen: "阿里千问 Qwen-Image",
+  relay: "AI 中转站",
   seedream: "豆包 Seedream",
   volc: "火山抠图",
 }

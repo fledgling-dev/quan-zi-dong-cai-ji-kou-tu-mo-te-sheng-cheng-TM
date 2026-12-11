@@ -228,6 +228,7 @@ async function download(ctx: Ctx, kind: FileKind, id: number, url: string | null
             // 并发下载同一个商品的多张图，文件名里加随机后缀，避免同一毫秒保存时互相覆盖
             const rel = await saveFile(kind, id, buf, extFromType(res.headers.get("content-type"), url), crypto.randomBytes(3).toString("hex"))
             const pub = ctx.src.publicUrl(url)
+            if(kind==="model") db().prepare("INSERT OR REPLACE INTO image_origins(image,source,created_at) VALUES (?,'sync',?)").run(rel,now())
             if (pub) rememberPublicUrl(rel, pub)
             return rel
           }

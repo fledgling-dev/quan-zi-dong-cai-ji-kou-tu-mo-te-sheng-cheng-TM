@@ -35,7 +35,7 @@ function hasGatewayAuth(): boolean {
 }
 
 const NO_KEY_MESSAGE =
-  "未设置 Google API Key：请到「抠图工具 → 引擎与 Google AI」填写 Gemini Key（aistudio.google.com 免费申请），需要代理的话一并填写代理地址"
+  "未设置 Google API Key：请到「API 设置 → 抠图与 Google」填写 Gemini Key（aistudio.google.com 免费申请），需要代理的话一并填写代理地址"
 
 export function textModel(): TextModel {
   const { googleKey } = getMattingConfig()

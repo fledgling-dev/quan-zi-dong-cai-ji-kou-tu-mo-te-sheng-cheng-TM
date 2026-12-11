@@ -32,7 +32,7 @@ function cloudError(label: string, status: number, body: ApiBody | null): Error 
   const msg = body?.error?.message ?? body?.message ?? ""
   const text = `${code} ${msg}`
   if (status === 401 || status === 403 || /InvalidApiKey|AuthenticationError|Unauthorized|SignatureDoesNotMatch|InvalidAccessKey/i.test(text)) {
-    return new Error(`${label} 的 Key 无效或没有权限：请到「AI 模型与费用」重新填写。${msg}`.trim())
+    return new Error(`${label} 的 Key 无效或没有权限：请到「API 设置 → 接口配置」重新填写。${msg}`.trim())
   }
   if (/Arrearage|Overdue|AccountOverdue|欠费|insufficient|balance/i.test(text)) {
     return new Error(`${label} 账户欠费或余额不足：请先到平台充值，再回来更新余额。${msg}`.trim())
@@ -68,12 +68,13 @@ export async function cloudTitle(
   system: string,
   prompt: string,
   image: Buffer | null,
+  kind = "生成标题",
 ): Promise<string> {
   const c = cloudConfig()
   const isQwen = provider === "qwen"
   const label = isQwen ? "阿里千问" : "豆包（火山方舟）"
   const key = isQwen ? c.qwenKey : c.arkKey
-  if (!key) throw new Error(`未填写${label} API Key：请到「AI 模型与费用」填写`)
+  if (!key) throw new Error(`未填写${label} API Key：请到「API 设置 → 接口配置」填写`)
   const url = isQwen
     ? `${c.qwenBase}/compatible-mode/v1/chat/completions`
     : "https://ark.cn-beijing.volces.com/api/v3/chat/completions"
@@ -97,7 +98,7 @@ export async function cloudTitle(
     }
     if (!res.ok || json?.error || json?.code) throw cloudError(label, res.status, json)
   } catch (e) {
-    recordUsage({ provider, model, kind: "生成标题", cost: 0, ok: false, note: e instanceof Error ? e.message : String(e) })
+    recordUsage({ provider, model, kind, cost: 0, ok: false, note: e instanceof Error ? e.message : String(e) })
     throw e
   }
   const out = response.json as {
@@ -114,7 +115,7 @@ export async function cloudTitle(
   const cost = hasUsage ? ((input ?? 0) * inRate + (output ?? 0) * outRate) / 1_000_000 : 0
   const estimateNote = !hasUsage ? "（用量不完整，未估算）" : !inRate && !outRate ? "（未设置标题单价）" : ""
   const note = `输入 ${input ?? "未知"} / 输出 ${output ?? "未知"} token${estimateNote}`
-  recordUsage({ provider, model: out?.model || model, kind: "生成标题", cost, note })
+  recordUsage({ provider, model: out?.model || model, kind, cost, note })
   const value = out?.choices?.[0]?.message?.content
   if (typeof value !== "string" || !value.trim()) throw new Error(`${label}没有返回标题内容`)
   return value
@@ -123,7 +124,7 @@ export async function cloudTitle(
 // 阿里百炼 Qwen-Image：文生图和图像编辑共用同一个接口，带参考图就是编辑。
 export async function qwenImage(opts: { prompt: string; images: Buffer[]; size: string }): Promise<CloudImage> {
   const c = cloudConfig()
-  if (!c.qwenKey) throw new Error("未填写千问（百炼）API Key：请到「AI 模型与费用」填写")
+  if (!c.qwenKey) throw new Error("未填写千问（百炼）API Key：请到「API 设置 → 接口配置」填写")
   const content = [...opts.images.slice(0, 3).map((b) => ({ image: dataUrl(b) })), { text: opts.prompt }]
   const { res, json } = await postJson(
     "阿里千问",
@@ -148,7 +149,7 @@ export async function qwenImage(opts: { prompt: string; images: Buffer[]; size: 
 // 火山方舟 Seedream：同一个接口，传 image 就是参考图生图 / 编辑。
 export async function seedreamImage(opts: { prompt: string; images: Buffer[]; size: string }): Promise<CloudImage> {
   const c = cloudConfig()
-  if (!c.arkKey) throw new Error("未填写豆包（火山方舟）API Key：请到「AI 模型与费用」填写")
+  if (!c.arkKey) throw new Error("未填写豆包（火山方舟）API Key：请到「API 设置 → 接口配置」填写")
   const body: Record<string, unknown> = {
     model: c.seedreamModel,
     prompt: opts.prompt,
@@ -194,7 +195,7 @@ function volcHeaders(ak: string, sk: string, query: string, body: string) {
 // 火山显著性分割：返回主体抠出后的透明底 PNG。
 export async function volcMatting(image: Buffer): Promise<Buffer> {
   const c = cloudConfig()
-  if (!c.volcAk || !c.volcSk) throw new Error("未填写火山引擎 Access Key / Secret Key：请到「AI 模型与费用」填写")
+  if (!c.volcAk || !c.volcSk) throw new Error("未填写火山引擎 Access Key / Secret Key：请到「API 设置 → 接口配置」填写")
   const source = await sharp(image).rotate().resize({ width: 2048, height: 2048, fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 92 }).toBuffer()
   const query = "Action=CVProcess&Version=2022-08-31"
   const body = JSON.stringify({ req_key: "saliency_seg", binary_data_base64: [source.toString("base64")], only_mask: 3, rgb: [-1, -1, -1] })

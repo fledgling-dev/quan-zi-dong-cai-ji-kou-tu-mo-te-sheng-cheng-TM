@@ -25,7 +25,14 @@ export function superbedToken() {
   return (process.env.SUPERBED_TOKEN || getSetting("superbedToken", "")).trim()
 }
 
+export function uploadProvider() {
+  const mode = getSetting("api.hosting","auto")
+  if(mode==="superbed" || (mode==="auto" && superbedToken())) return "superbed"
+  return "license"
+}
+
 export function cloudConfigured() {
+  if(getSetting("api.hosting","auto")!=="auto") return true
   return Boolean(superbedToken()) || Boolean(process.env.TM_LICENSE_KEY && process.env.TM_LICENSE_SERVERS)
 }
 
@@ -87,7 +94,8 @@ export async function uploadToSuperbed(buf: Buffer, ext: string, token: string):
 async function uploadOne(buf: Buffer, ext: string): Promise<string> {
   const hash = crypto.createHash("sha1").update(buf).digest("hex")
   const token = superbedToken()
-  if (token) {
+  if (uploadProvider()==="superbed") {
+    if(!token) throw new Error("请在 API 设置中填写聚合图床令牌")
     const key = `sb:${hash}`
     const hit = cached(key)
     if (hit) return hit
@@ -140,7 +148,7 @@ export function knownPublicUrl(rel: string): string | undefined {
 
 // 新生成的图立刻同步到图床，并记下「本机路径 -> 图床链接」。只有配了 Superbed 令牌才会做。
 export async function mirrorFile(rel: string, buf: Buffer, ext: string) {
-  if (!superbedToken()) return
+  if (uploadProvider()!=="superbed" || !superbedToken()) return
   remember(rel, await uploadOne(buf, ext))
 }
 

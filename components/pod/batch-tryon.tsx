@@ -4,7 +4,6 @@ import { useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { BlankModel } from "@/lib/db"
 import { call, fetcher } from "./api"
-import { currentProviderChoice, ImageProviderSelect } from "./image-provider-select"
 import { StyleColorPicker } from "./style-color-picker"
 
 const CONCURRENCY = 3
@@ -57,7 +56,7 @@ export function BatchTryOn({
         const id = queue.shift()
         if (id === undefined) return
         try {
-          await call(`/api/products/${id}/run`, "POST", { step: "models", targets, provider: currentProviderChoice() })
+          await call(`/api/products/${id}/run`, "POST", { step: "models", targets })
           state.done++
         } catch (e) {
           state.failed++
@@ -85,7 +84,7 @@ export function BatchTryOn({
           {open ? "收起" : "选款式和颜色"}
         </Button>
         {targets.length > 0 && <span className="text-xs text-muted-foreground">已勾选 {targets.length} 个款式颜色</span>}
-        <ImageProviderSelect local className="h-8 text-xs" />
+
         <Button size="sm" disabled={running || targets.length === 0 || total === 0} onClick={start}>
           {running ? "批量生成中…" : "批量生成试穿图"}
         </Button>

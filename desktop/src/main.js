@@ -1,3 +1,4 @@
+const { PRINT_URL, PRINT_WORLD, isPrintPage } = require('./lingtu-print.js')
 const { app, BrowserWindow, ipcMain, session, Notification, Menu, dialog, net, safeStorage, shell, screen } = require('electron')
 const path = require('node:path')
 const fs = require('node:fs')
@@ -649,7 +650,7 @@ function openHostConsole() {
     width: 1280,
     height: 860,
     title: 'POD 印花 · 莫愁千里路，自有到来风 · 主机控制台',
-    webPreferences: { partition: 'persist:host', contextIsolation: true, nodeIntegration: false, sandbox: true },
+    webPreferences: { partition: 'persist:host', preload: path.join(__dirname,'preload-host.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
   })
   hostWin.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:/.test(url)) {
@@ -1050,8 +1051,20 @@ function wireSiteWindow(win) {
     if (!win.isDestroyed()) lastSite = win.webContents
   })
   win.webContents.on('destroyed', () => {
+    printDownloads.delete(siteId)
+    if (printOwner?.id === siteId) printOwner = null
     tokens.delete(siteId)
     menuCommands.delete(siteId)
+  })
+  function showPrintPanel() {
+    const site = win.webContents
+    if (!isPrintPage(site.getURL())) return
+    const code = fs.readFileSync(path.join(__dirname, 'lingtu-print-panel.js'), 'utf8')
+    site.executeJavaScriptInIsolatedWorld(PRINT_WORLD, [{ code }]).catch(console.error)
+  }
+  win.webContents.on('dom-ready', showPrintPanel)
+  win.webContents.on('did-navigate-in-page', (_event, _url, mainFrame) => {
+    if (mainFrame) showPrintPanel()
   })
   setupAutoAct(win)
 }
@@ -1266,8 +1279,7 @@ function placePortableExeInAppHome() {
   }
 }
 
-function safeTarget(name) {
-  const base = app.getPath('downloads')
+function safeTarget(name, base = app.getPath('downloads')) {
   const clean = String(name || 'download')
     .replace(/\\/g, '/')
     .split('/')
@@ -1275,7 +1287,8 @@ function safeTarget(name) {
     .filter((p) => p && p !== '.' && p !== '..')
     .join(path.sep)
   let target = path.resolve(base, clean || 'download')
-  if (!target.startsWith(base + path.sep)) throw new Error('非法文件名')
+  const relative = path.relative(base, target)
+  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) throw new Error('非法文件名')
   fs.mkdirSync(path.dirname(target), { recursive: true })
   const ext = path.extname(target)
   const stem = target.slice(0, target.length - ext.length)
@@ -1285,6 +1298,15 @@ function safeTarget(name) {
 
 let verifying = false
 
+ipcMain.handle('host:open-print', async (event, id) => {
+  if (!hostWin || event.sender !== hostWin.webContents || !localHost || new URL(event.senderFrame.url).origin !== new URL(localHost.url).origin || !Number.isSafeInteger(id) || id <= 0) throw new Error('无法打开印花')
+  const response = await net.fetch(`${localHost.url}/api/product-review/local-print?id=${id}`)
+  const data = await response.json()
+  if (!response.ok || typeof data.path !== 'string' || !/\.(png|jpe?g|webp)$/i.test(data.path)) throw new Error(data.error || '无法找到本地印花文件')
+  const error = await shell.openPath(data.path)
+  if (error) throw new Error(error)
+  return true
+})
 ipcMain.handle('ui:unlock', async (_e, key, remember) => {
   if (unlocked) return { ok: true }
   if (verifying || attempts >= MAX_ATTEMPTS) return { ok: false, message: '请稍候', left: MAX_ATTEMPTS - attempts }
@@ -1512,6 +1534,7 @@ ipcMain.handle('ui:host-info', () => {
     error: hostError,
   }
 })
+ipcMain.handle('ui:lingtu-print-open', () => unlocked && openSite(PRINT_URL))
 ipcMain.handle('ui:host-open', async () => {
   if (!unlocked) return false
   if (!localHost) await startHost()
@@ -1648,6 +1671,80 @@ ipcMain.handle('gm:download-url', async (e, token, url, name) => {
   }
 })
 
+const printDownloads = new Map()
+let printOwner = null
+const defaultPrintDirectory = () => path.join(app.getPath('downloads'), '灵图印花')
+const printDirectory = () => values.lingtuPrintDirectory || defaultPrintDirectory()
+const printProgressKey = (directory) => 'directory:' + path.resolve(directory).toLowerCase()
+function printConfig() {
+  const directory = printDirectory()
+  const key = printProgressKey(directory)
+  const record = values.lingtuPrintProgressByDirectory?.[key]
+    ?? (key === printProgressKey(defaultPrintDirectory()) ? values.lingtuPrintProgress : undefined)
+  return { value: { directory, record } }
+}
+
+ipcMain.handle('lingtu-print:request', async (event, message) => {
+  if (!unlocked || event.senderFrame !== event.sender.mainFrame || !isPrintPage(event.senderFrame.url)) {
+    return { error: '请在采集器内打开灵图印花页面' }
+  }
+  const id = event.sender.id
+  const type = message?.type
+  if (type === 'read') return printConfig()
+  if (type === 'pick-directory') {
+    if (printOwner?.until > Date.now()) return { error: '请暂停下载后再更换目录' }
+    try {
+      const chosen = await dialog.showOpenDialog(BrowserWindow.fromWebContents(event.sender), {
+        title: '选择灵图印花保存位置',
+        defaultPath: printDirectory(),
+        properties: ['openDirectory', 'createDirectory'],
+      })
+      if (chosen.canceled || !chosen.filePaths[0]) return printConfig()
+      if (printOwner?.until > Date.now()) return { error: '请暂停下载后再更换目录' }
+      const directory = fs.realpathSync(chosen.filePaths[0])
+      fs.accessSync(directory, fs.constants.W_OK)
+      values.lingtuPrintDirectory = directory
+      saveValues()
+      flushValues()
+      return printConfig()
+    } catch (error) {
+      return { error: '无法使用此保存位置：' + error.message }
+    }
+  }
+  if (type === 'claim') {
+    if (printOwner && printOwner.id !== id && printOwner.until > Date.now()) {
+      return { error: '另一个采集窗口正在下载灵图印花' }
+    }
+    const directory = printDirectory()
+    if (printOwner?.id !== id || printOwner.until <= Date.now()) {
+      fs.mkdirSync(directory, { recursive: true })
+      fs.accessSync(directory, fs.constants.W_OK)
+    }
+    printOwner = { id, directory, until: Date.now() + 180000 }
+    return printConfig()
+  }
+  if (type === 'release') {
+    if (printOwner?.id === id) printOwner = null
+    return {}
+  }
+  if (printOwner?.id !== id) return { error: '请重新点击开始 / 继续' }
+  if (type === 'save') {
+    values.lingtuPrintProgressByDirectory ??= {}
+    values.lingtuPrintProgressByDirectory[printProgressKey(printOwner.directory)] = message.record
+    saveValues()
+    flushValues()
+    return {}
+  }
+  if (type === 'check') {
+    const expected = String(message.filename).normalize('NFC').toLowerCase()
+    const hits = (printDownloads.get(id) || []).filter(item =>
+      item.started >= message.started && item.name.normalize('NFC').toLowerCase() === expected)
+    if (hits.length > 1) return { error: '检测到多个同名下载，请核对文件' }
+    return { value: hits[0] }
+  }
+  return { error: '未知下载操作' }
+})
+
 app.on('second-instance', () => {
   const win = launcherWin || lockWin || BrowserWindow.getAllWindows()[0]
   if (win) {
@@ -1661,9 +1758,21 @@ app.whenReady().then(async () => {
   await routeOnlyGoogleThroughProxy()
   values = readJson(dataFile())
   placePortableExeInAppHome()
-  session.fromPartition(PARTITION).on('will-download', (_e, item) => {
+  session.fromPartition(PARTITION).on('will-download', (_e, item, source) => {
     try {
-      item.setSavePath(safeTarget(item.getFilename()))
+      const name = item.getFilename()
+      const capture = source && !source.isDestroyed() && printOwner?.id === source.id
+        && printOwner.until > Date.now() && isPrintPage(source.getURL())
+      item.setSavePath(capture ? safeTarget(path.basename(name), printOwner.directory) : safeTarget(name))
+      if (capture) {
+        const entry = { name, started: Date.now(), state: 'in_progress' }
+        const recent = printDownloads.get(source.id) || []
+        printDownloads.set(source.id, [...recent.slice(-99), entry])
+        item.once('done', (_event, state) => {
+          entry.state = state === 'cancelled' ? 'interrupted' : state === 'completed' ? 'complete' : state
+          entry.exists = fs.existsSync(item.getSavePath())
+        })
+      }
     } catch {
       item.cancel()
     }
@@ -1678,3 +1787,5 @@ app.on('before-quit', () => {
   flushValues()
   stopHost()
 })
+
+

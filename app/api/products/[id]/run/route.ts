@@ -1,5 +1,5 @@
-import { NextResponse } from "next/server"
-import { kickAuto } from "@/lib/auto"
+import { after, NextResponse } from "next/server"
+import { kickAuto, prepareCloudRecut } from "@/lib/auto"
 import { parseImageProvider } from "@/lib/ai-image"
 import { getProduct, updateProduct } from "@/lib/db"
 import { qualifyProduct } from "@/lib/qualify"
@@ -33,8 +33,12 @@ export async function POST(req: Request, ctx: { params: Promise<{ id: string }> 
     if (body.step === "qualify") {
       await qualifyProduct(id)
     } else if (body.step === "recut") {
-      updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null, print_tone: null, qualified: 0 })
-      kickAuto()
+      const runCloudRecut = prepareCloudRecut(id)
+      if (runCloudRecut) after(runCloudRecut)
+      else {
+        updateProduct(id, { cut_status: "pending", cut_error: null, cut_by: null, print_tone: null, qualified: 0 })
+        kickAuto()
+      }
     } else if (body.step === "tone") {
       await runTone(id)
     } else if (body.step === "title") {

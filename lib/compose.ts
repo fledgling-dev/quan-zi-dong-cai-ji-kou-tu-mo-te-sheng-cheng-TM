@@ -1,3 +1,9 @@
+import {configuredPrompt} from "./prompt-settings"
+import { choice } from "./project-settings"
+import { cloudTitle } from "./providers/cloud"
+import { compatibleTitle, titleConfig } from "./title-provider"
+import { recordUsage } from "./ai-usage"
+import { getSetting } from "./db"
 import { generateText, Output } from "ai"
 import { z } from "zod"
 import sharp from "./sharp-lazy"
@@ -226,10 +232,10 @@ export async function generateBlankModel(
   const spot = side === "back" ? g.back : g.front
   const count = listBlankModels().filter((m) => m.garment === g.id && modelColor(m) === color.name && m.side === side).length
   const { image } = await generateImageBuffer({
-    prompt: modelPrompt(g.id, color.name, side, count, gender),
+    prompt: configuredPrompt("model-blank",modelPrompt(g.id,color.name,side,count,gender),g.wear.replaceAll("{color}",color.en)+" "+side+" "+gender),
     aspect: "3:4",
-    kind: "AI 模特图",
-    provider,
+    kind: "空白模特",
+    provider: provider ?? choice("blank"),
   })
   const buffer = await sharp(image).jpeg({ quality: 92 }).toBuffer()
   const info = db()
@@ -243,12 +249,27 @@ export async function generateBlankModel(
 
 // Reads the original photo to tell whether the print sits on the front or the back of the tee.
 export async function detectSide(original: Buffer): Promise<Side> {
+  const selected = choice("side")
+  if (selected === "front") return "front"
+  const kind = "印花正反面识别"
+  const model = selected==="relay" ? getSetting("relayVisionModel") : selected==="compatible" ? titleConfig().model : process.env.POD_GOOGLE_TEXT_MODEL || "gemini-3.6-flash"
+  const ledger = {provider:selected==="google" ? "google" as const : "relay" as const, model, kind, cost:0}
   try {
     const image = await sharp(original)
       .resize({ width: 768, height: 768, fit: "inside" })
       .flatten({ background: "#ffffff" })
       .jpeg({ quality: 82 })
       .toBuffer()
+    if(selected !== "google"){
+      const system = '判断商品图中印花在衣服正面还是背面。只返回 JSON，字段 side 取值 front 或 back。'
+      const native = selected==="qwen" || selected==="seedream"
+      const result = native
+        ? JSON.parse((await cloudTitle(selected,system,"判断印花位置",image,kind)).trim().replace(/^```(?:json)?\s*|\s*```$/gi,""))
+        : await compatibleTitle(system,"判断印花位置",image,selected,true)
+      const side = z.object({side:z.enum(["front","back"])}).parse(result).side
+      if (!native) recordUsage({...ledger,note:"请查服务商账单"})
+      return side
+    }
     const { output } = await generateText({
       model: textModel(),
       output: Output.object({ schema: z.object({ side: z.enum(["front", "back"]) }) }),
@@ -265,8 +286,10 @@ export async function detectSide(original: Buffer): Promise<Side> {
         },
       ],
     })
+    recordUsage(ledger)
     return output.side
-  } catch {
+  } catch (e) {
+    if(selected!=="qwen" && selected!=="seedream") recordUsage({...ledger,ok:false,note:e instanceof Error?e.message:"识别失败"})
     return "front"
   }
 }
@@ -377,7 +400,7 @@ export function aiApplier(provider: ImageProvider): PrintApplier {
       "Keep everything else in image 1 completely unchanged: the person, face, pose, garment color and cut, background, lighting and framing. Add no other logo, text or decoration. Output the same 3:4 portrait composition.",
     ].join(" ")
 
-    const { image } = await generateImageBuffer({ prompt, images: [base.data, art], aspect: "3:4", kind: "AI 模特图贴印花", provider })
+    const { image } = await generateImageBuffer({ prompt:configuredPrompt("model-tryon",prompt,prompt.split("Reproduce")[0]) , images: [base.data, art], aspect: "3:4", kind: "AI 模特图贴印花", provider })
     return sharp(image)
       .resize({ width: base.info.width, height: base.info.height, fit: "cover" })
       .jpeg({ quality: 93 })

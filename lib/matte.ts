@@ -17,9 +17,9 @@ export type MatteResult = {
   cost: number
 }
 
-type CloudMode = "qwen" | "seedream" | "volc"
+type CloudMode = "qwen" | "relay" | "seedream" | "volc"
 
-const isCloud = (m: string): m is CloudMode => m === "qwen" || m === "seedream" || m === "volc"
+const isCloud = (m: string): m is CloudMode => m === "qwen" || m === "relay" || m === "seedream" || m === "volc"
 
 // Local engine modes go to the Python engine; qwen / seedream / volc are cloud APIs that bill per call.
 export async function matteImage(image: Buffer, prefs: MattingPrefs): Promise<MatteResult> {
@@ -54,11 +54,14 @@ export async function matteImage(image: Buffer, prefs: MattingPrefs): Promise<Ma
   }
 
   const tone = await shirtTone(image, prefs.shirt)
+  // Give the redraw model isolated artwork, never a photo of the whole garment.
+  const local = await engineMatte(image, { ...prefs, mode: "local", shirt: tone, size: "crop", padding: 20, fill: "transparent" })
+  const reference = await sharp(local.png).flatten({ background: "#808080" }).png().toBuffer()
   const meter = { cost: 0 }
   const print = await aiPrint({
-    mode: "extract", tone, print: null, original: image, provider: prefs.mode as ImageProvider, meter,
+    mode: "extract", tone, print: null, original: reference, provider: prefs.mode as ImageProvider, meter,
   })
-  const label = prefs.mode === "qwen" ? "千问 Qwen-Image 重绘提取" : "豆包 Seedream 重绘提取"
+  const label = prefs.mode === "relay" ? "中转站重绘提取" : prefs.mode === "qwen" ? "千问 Qwen-Image 重绘提取" : "豆包 Seedream 重绘提取"
   return done(await finishPrint(print, prefs), label, tone, "云端 AI 提取的细小文字和花纹可能与原图略有差异，请核对后再用。", meter.cost)
 }
 

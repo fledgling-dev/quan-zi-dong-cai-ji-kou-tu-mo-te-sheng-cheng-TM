@@ -1,5 +1,5 @@
 import { db, getProduct, updateProduct, type Product } from "./db"
-import { cloudConfigured, publishImages, superbedToken } from "./public-images"
+import { cloudConfigured, publishImages, superbedToken, uploadProvider } from "./public-images"
 
 function parseVariants(raw: string | null): string[] {
   try {
@@ -19,7 +19,7 @@ export function productImageRels(p: Pick<Product, "original_image" | "print_imag
 export async function qualifyProduct(id: number): Promise<number> {
   const p = getProduct(id)
   if (!p) throw new Error("商品不存在")
-  if (!cloudConfigured()) throw new Error("还没有在「设置」里填图床令牌，填好后才能上传")
+  if (!cloudConfigured()) throw new Error("还没有在「API 设置 → 图床配置」里填图床令牌，填好后才能上传")
   const rels = productImageRels(p)
   if (!rels.length) throw new Error("这个商品还没有图片")
   const { urls, failed } = await publishImages(rels)
@@ -35,7 +35,7 @@ let lastSync = 0
 
 // 模特库的图都应该在图床里：配好令牌后，把还没传过的模特图补传一遍（每 5 分钟最多检查一次）。
 export async function syncBlankModels(force = false): Promise<void> {
-  if (!superbedToken() || (!force && Date.now() - lastSync < 5 * 60_000)) return
+  if (uploadProvider()!=="superbed" || !superbedToken() || (!force && Date.now() - lastSync < 5 * 60_000)) return
   lastSync = Date.now()
   const rows = db()
     .prepare(

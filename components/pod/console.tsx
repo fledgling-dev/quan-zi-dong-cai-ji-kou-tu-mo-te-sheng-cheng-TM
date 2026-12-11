@@ -1,11 +1,11 @@
 "use client"
-
 import { useEffect, useRef, useState } from "react"
 import useSWR from "swr"
 import { Button } from "@/components/ui/button"
 import { GARMENTS } from "@/lib/garments"
 import { call, fetcher, fileUrl, LANGS, useCustomGarments, type Overview } from "./api"
 import { AddProduct } from "./add-product"
+import {ResolutionPanel} from "./resolution-panel"
 import { BatchTryOn } from "./batch-tryon"
 import { CollectorControl, CollectorData } from "./collector-control"
 import { CollectorSettings } from "./collector-settings"
@@ -19,12 +19,16 @@ import { SetupPanel } from "./setup-panel"
 import { SloganBgm } from "./slogan-bgm"
 import { TemuExport, TemuExportStatusBar } from "./temu-export"
 import { TitleBankPanel } from "./title-bank-panel"
-
-type Tab = "inbox" | "products" | "trash" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
-
+import { ReviewPanel } from "./review-panel"
+import { TitleAiPanel } from "./title-ai-panel"
+import { ApiSettings, type ApiSection } from "./api-settings"
+type Tab = "review" | "batchTitle" | "services" | "inbox" | "products" | "trash" | "matting" | "titles" | "models" | "collect" | "control" | "data" | "setup"
 const TABS: { id: Tab; label: string }[] = [
   { id: "inbox", label: "收集箱" },
   { id: "products", label: "商品库" },
+  { id: "review", label: "快速筛图" },
+  { id: "batchTitle", label: "批量英文标题" },
+  { id: "services", label: "API 设置" },
   { id: "trash", label: "垃圾箱" },
   { id: "matting", label: "抠图工具" },
   { id: "titles", label: "标题库" },
@@ -34,9 +38,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "data", label: "采集数据" },
   { id: "setup", label: "分机与安装" },
 ]
-
 const PAGE_SIZE = 24
-
 const STATUS_FILTERS = [
   ["", "全部"],
   ["pending", "待抠图"],
@@ -45,17 +47,24 @@ const STATUS_FILTERS = [
   ["nomodel", "已抠图未试穿"],
   ["failed", "失败"],
 ] as const
-
 export function Console() {
   const [tab, setTab] = useState<Tab>("products")
   const [trashPage, setTrashPage] = useState(1)
   const [trashSelected, setTrashSelected] = useState<Set<number>>(new Set())
   const [trashBusy, setTrashBusy] = useState(false)
+  const [apiSection, setApiSection] = useState<ApiSection>("models")
+  function openSettings(section: ApiSection) {
+    setApiSection(section)
+    setTab("services")
+    window.scrollTo(0,0)
+  }
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [page, setPage] = useState(1)
   const [q, setQ] = useState("")
   const [status, setStatus] = useState("")
   const [tone, setTone] = useState("")
+  const [resolution,setResolution]=useState("")
+  const [minWidth,setMinWidth]=useState(2362)
   const [printStartDate, setPrintStartDate] = useState("")
   const [printEndDate, setPrintEndDate] = useState("")
   const [tryGarment, setTryGarment] = useState("")
@@ -73,7 +82,7 @@ export function Console() {
   const printUntil = end?.toISOString()
   const dateQuery = (printFrom ? `&printFrom=${encodeURIComponent(printFrom)}` : "")
     + (printUntil ? `&printUntil=${encodeURIComponent(printUntil)}` : "")
-  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tone=${tone}&tryon=${encodeURIComponent(tryon)}${onlyQuery}${dateQuery}`
+  const scopeQuery = `&q=${encodeURIComponent(q)}&status=${status}&tone=${tone}&tryon=${encodeURIComponent(tryon)}${onlyQuery}${dateQuery}&resolution=${resolution}&minWidth=${minWidth}`
   const key = `/api/products?page=${page}&size=${PAGE_SIZE}${scopeQuery}`
   useCustomGarments()
   const { data, mutate } = useSWR<Overview>(key, fetcher, { refreshInterval: 3000, keepPreviousData: true })
@@ -81,10 +90,8 @@ export function Console() {
     tab === "trash" ? `/api/products?trashed=1&page=${trashPage}&size=${PAGE_SIZE}` : null,
     fetcher,
   )
-
   const trashRows = trash?.products ?? []
   const trashPageSelected = trashRows.length > 0 && trashRows.every((p) => trashSelected.has(p.id))
-
   function selectTrash(ids: number[], checked: boolean) {
     setTrashSelected((current) => {
       const next = new Set(current)
@@ -95,7 +102,6 @@ export function Console() {
       return next
     })
   }
-
   async function selectAllTrash() {
     setTrashBusy(true)
     try {
@@ -107,7 +113,6 @@ export function Console() {
       setTrashBusy(false)
     }
   }
-
   async function changeTrash(trashAction: "restore" | "purge", ids: number[]) {
     if (trashAction === "purge" && !confirm(`永久删除选中的 ${ids.length} 条商品及其本地图片？删除后无法从垃圾箱恢复。`)) return
     setTrashBusy(true)
@@ -122,7 +127,6 @@ export function Console() {
       setTrashBusy(false)
     }
   }
-
   const { data: fpStatus, mutate: refreshFp } = useSWR<{ total: number; pending: number }>(
     "/api/products/similar/index",
     fetcher,
@@ -139,7 +143,6 @@ export function Console() {
         refreshFp()
       })
   }, [fpStatus, refreshFp])
-
   async function searchByImage(files: File[]) {
     setSearchingImage(true)
     try {
@@ -163,25 +166,21 @@ export function Console() {
       setSearchingImage(false)
     }
   }
-
   function clearSimilar() {
     if (similar) URL.revokeObjectURL(similar.preview)
     setSimilar(null)
     setSelected(new Set())
     setPage(1)
   }
-
   async function removeProducts(scope: { ids?: number[]; status?: "failed" | "all" }, question: string) {
     if (!confirm(question)) return
     await call("/api/products", "DELETE", scope)
     setSelected(new Set())
     mutate()
   }
-
   const [clearOpen, setClearOpen] = useState(false)
   const [clearPassword, setClearPassword] = useState("")
   const [clearError, setClearError] = useState<string | null>(null)
-
   async function clearLibrary(e: React.FormEvent) {
     e.preventDefault()
     try {
@@ -195,16 +194,14 @@ export function Console() {
     }
   }
 
-
   const [exportingPrints, setExportingPrints] = useState(false)
-
   async function exportPrints() {
     setExportingPrints(true)
     try {
       const res = await fetch("/api/export/prints", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tone, tryon, only: only ?? undefined, printFrom, printUntil }),
+        body: JSON.stringify(selected.size ? { ids: [...selected] } : { q, status, tone, tryon, only: only ?? undefined, printFrom, printUntil,resolution,minWidth }),
       })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? "导出失败")
       const url = URL.createObjectURL(await res.blob())
@@ -219,28 +216,23 @@ export function Console() {
       setExportingPrints(false)
     }
   }
-
   async function selectEverything() {
     const all = await fetcher(`/api/products?size=1&ids=1${scopeQuery}`)
     setSelected(new Set<number>(all.allIds ?? []))
   }
-
   if (!data) {
     return <p className="py-24 text-center text-sm text-muted-foreground">加载中…</p>
   }
-
   const { products, devices, blankModels, settings, accessKey, counts, inboxCount, total } = data
   const pages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const onlineSubs = devices.filter((d) => d.role === "sub" && Date.now() - new Date(d.last_seen).getTime() < 30000).length
   const pageAllSelected = products.length > 0 && products.every((p) => selected.has(p.id))
-  const unfiltered = !q && !status && !tone && !tryon && !similar && !printStartDate && !printEndDate
+  const unfiltered = !resolution && !q && !status && !tone && !tryon && !similar && !printStartDate && !printEndDate
   const tryGarments = GARMENTS.filter((g) => blankModels.some((m) => m.garment === g.id))
-
   const saveSettings = async (patch: Partial<typeof settings>) => {
     await call("/api/settings", "PUT", patch)
     mutate()
   }
-
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-col gap-6 px-4 py-6 md:px-8">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -260,7 +252,7 @@ export function Console() {
             <button
               key={t.id}
               type="button"
-              onClick={() => setTab(t.id)}
+              onClick={() => t.id==="services" ? openSettings("models") : setTab(t.id)}
               aria-current={tab === t.id ? "page" : undefined}
               className={`rounded-md px-4 py-1.5 text-sm transition-colors ${
                 tab === t.id ? "bg-background font-medium shadow-sm" : "text-muted-foreground hover:text-foreground"
@@ -272,11 +264,8 @@ export function Console() {
           ))}
         </nav>
       </header>
-
       {tab !== "products" && <TemuExportStatusBar />}
-
       {tab === "inbox" && <InboxPanel models={blankModels} onMoved={() => mutate()} />}
-
       {tab === "products" && (
         <>
           <AddProduct onAdded={() => mutate()} />
@@ -337,7 +326,6 @@ export function Console() {
               )}
             </label>
           </div>
-
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <input
               aria-label="搜索商品"
@@ -471,7 +459,6 @@ export function Console() {
             )}
             <span className="text-muted-foreground">符合条件 {total} 个</span>
           </div>
-
           {similar && (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-muted/40 p-3 text-sm">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -504,10 +491,9 @@ export function Console() {
               </Button>
             </div>
           )}
-
+          <ResolutionPanel width={minWidth} filter={resolution} change={(w,f)=>{setMinWidth(w);setResolution(f);setSelected(new Set());setPage(1)}} refresh={()=>{setSelected(new Set());void mutate()}}/>
           {unfiltered && <ProductSync onDone={() => mutate()} />}
           {unfiltered && <LanShare onDone={() => mutate()} />}
-
           {products.length === 0 ? (
             <p className="rounded-xl border border-dashed border-border py-20 text-center text-sm text-muted-foreground">
               {unfiltered
@@ -613,6 +599,7 @@ export function Console() {
                   )}
                 </form>
               )}
+              <Button size="sm" variant="outline" disabled={!selected.size} onClick={()=>setTab("batchTitle")}>批量英文标题（已选 {selected.size}）</Button>
               <BatchTryOn
                 selectedIds={[...selected]}
                 models={blankModels}
@@ -621,7 +608,7 @@ export function Console() {
                 searching={!unfiltered}
                 onDone={() => mutate()}
               />
-              <TemuExport selectedIds={[...selected]} total={counts.total} />
+              {resolution&&!selected.size?<p>按印花尺寸筛选后，请先选中需要导出的商品。</p>:<TemuExport selectedIds={[...selected]} total={counts.total} />}
               <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
                 {products.map((p) => (
                   <ProductCard
@@ -658,7 +645,6 @@ export function Console() {
           )}
         </>
       )}
-
       {tab === "trash" && (
         <section aria-label="垃圾箱" className="space-y-3">
           {!trash ? <p className="text-sm text-muted-foreground">加载中…</p> : trash.total === 0 ? (
@@ -712,13 +698,16 @@ export function Console() {
           )}
         </section>
       )}
-      {tab === "matting" && <MattingTool onSaved={() => mutate()} />}
+      {tab === "matting" && <MattingTool openApi={()=>openSettings("models")} onSaved={() => mutate()} />}
+      {tab === "review" && <ReviewPanel />}
+      {tab === "batchTitle" && <TitleAiPanel openApi={()=>openSettings("models")} selectedIds={[...selected]} />}
+      {tab === "services" && <ApiSettings section={apiSection} onChange={setApiSection} />}
       {tab === "titles" && <TitleBankPanel />}
-      {tab === "models" && <ModelsPanel models={blankModels} products={products} onChange={() => mutate()} />}
+      {tab === "models" && <ModelsPanel openApi={()=>openSettings("models")} models={blankModels} products={products} onChange={() => mutate()} />}
       {tab === "collect" && <CollectorSettings />}
       {tab === "control" && <CollectorControl />}
       {tab === "data" && <CollectorData onImported={() => mutate()} />}
-      {tab === "setup" && <SetupPanel devices={devices} accessKey={accessKey} />}
+      {tab === "setup" && <SetupPanel openApi={()=>openSettings("hosting")} devices={devices} accessKey={accessKey} />}
     </div>
   )
 }

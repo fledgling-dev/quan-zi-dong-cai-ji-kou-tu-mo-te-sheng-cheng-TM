@@ -1,3 +1,4 @@
+import { choice } from "./project-settings"
 import { db, getProduct, getSettings, now, updateProduct, type BlankModel, type Side, type Tone } from "./db"
 import { aiApplier, composeDualOnModels, composeOnModel, detectOriginalShirtTone, detectSide, detectTone, generateBlankModel, pickBlankModel } from "./compose"
 import type { ImageProvider } from "./ai-image"
@@ -62,13 +63,13 @@ async function composeColor(
   let blank: BlankModel
   let jpg: Buffer
   let usedIds: number[]
-  // 选了模型就让该模型的 API 真正生成贴好印花的图；没选（provider 为空）才在本机合成。
-  const apply = opts.provider && !opts.localOnly ? aiApplier(opts.provider) : composeOnModel
+  const selected = opts.localOnly ? "local" : opts.provider ?? choice("tryon")
+  const apply = selected==="local" ? composeOnModel : aiApplier(selected)
   const pick = async (side: Side) => {
     const model = (opts.chosen?.side === side ? opts.chosen : undefined) ?? pickBlankModel(garment, color, side, opts.modelId)
     if (model) return model
-    if (opts.localOnly) throw new Error(`本机合成缺少${color}${side === "front" ? "正面" : "背面"}的空白模特，请先在模特库添加照片。`)
-    return generateBlankModel(garment, color, side, "male", opts.provider)
+    if (selected==="local") throw new Error(`本机合成缺少${color}${side === "front" ? "正面" : "背面"}的空白模特，请先在模特库添加照片。`)
+    return generateBlankModel(garment, color, side, "male", choice("blank"))
   }
   if (garmentOf(garment).dual) {
     // 双面款：背面模特放大印花，右下角圆形小图是正面模特 + 小印花；两个面缺哪个就先生成哪个。
@@ -81,13 +82,14 @@ async function composeColor(
     const side: Side = opts.chosen
       ? opts.chosen.side
       : (garmentOf(garment).sides as Side[]).includes(p.print_side ?? "front")
-        ? (p.print_side ?? (await runSide(id)))
+        ? (p.print_side ?? (selected==="local" ? "front" : await runSide(id)))
         : "front"
     blank = await pick(side)
     jpg = await apply(blank, print)
     usedIds = [blank.id]
   }
   const rel = await saveFile("model", id, jpg, "jpg", garmentOf(garment).dual ? DUAL_TAG : undefined)
+  db().prepare("INSERT OR REPLACE INTO image_origins(image,source,model_ids,created_at) VALUES (?,'local',?,?)").run(rel,JSON.stringify(usedIds),now())
   for (const used of usedIds) db().prepare("UPDATE blank_models SET uses = uses + 1 WHERE id = ?").run(used)
   const key = `${garment}:${color}`
   const prev = readImages(getProduct(id)?.model_images ?? null)
@@ -226,7 +228,7 @@ export async function runPrintAi(id: number, mode: PrintAiMode, opts: { lang?: s
 }
 
 // AI 二创：按（可选的）二创要求重绘一个新印花，单独建成一个新商品，原商品和它的印花保持不变。
-export async function createRemixProduct(id: number, opts: { instruction?: string } = {}): Promise<number> {
+export async function createRemixProduct(id: number, opts: { instruction?: string;printOnly?:boolean } = {}): Promise<number> {
   const p = getProduct(id)
   if (!p?.print_image) throw new Error("还没有抠出的印花")
   const tone = p.print_tone ?? (await runTone(id))
@@ -234,7 +236,7 @@ export async function createRemixProduct(id: number, opts: { instruction?: strin
     mode: "remix",
     tone,
     print: await readFileRel(p.print_image),
-    original: p.original_image ? await readFileRel(p.original_image) : null,
+    original: !opts.printOnly && p.original_image ? await readFileRel(p.original_image) : null,
     instruction: opts.instruction,
   })
 
@@ -264,16 +266,16 @@ export async function createRemixProduct(id: number, opts: { instruction?: strin
     db().prepare("DELETE FROM products WHERE id = ?").run(newId)
     throw e
   }
-  await runAfterCut(newId)
+  if(!opts.printOnly) await runAfterCut(newId)
   return newId
 }
 
-export async function runTitle(id: number, langOverride?: string, provider?: ImageProvider) {
+export async function runTitle(id: number, langOverride?: string, provider?: ImageProvider, campaign?:string) {
   const p = getProduct(id)
   if (!p) throw new Error("商品不存在")
   const tone = p.print_tone ?? (p.print_image ? await runTone(id) : "black")
   const lang = langOverride || resolveLang(p.site, p.lang)
-  const r = await generateTitle(p, lang, tone, provider)
+  const r = await generateTitle(p, lang, tone,undefined,undefined,campaign)
   updateProduct(id, {
     design_desc: r.design,
     new_title: r.title.trim(),

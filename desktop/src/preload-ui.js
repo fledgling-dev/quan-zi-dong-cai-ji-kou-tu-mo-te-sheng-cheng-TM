@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld('desktop', {
   open: (url, autoAct) => ipcRenderer.invoke('ui:open', url, autoAct),
   loadExtension: () => ipcRenderer.invoke('ui:extension'),
   hostInfo: () => ipcRenderer.invoke('ui:host-info'),
+  openLingtuPrint: () => ipcRenderer.invoke('ui:lingtu-print-open'),
   hostOpen: () => ipcRenderer.invoke('ui:host-open'),
   hostAiKey: (key) => ipcRenderer.invoke('ui:host-ai-key', key),
   getCfg: () => ipcRenderer.invoke('ui:cfg-get'),
@@ -30,3 +31,4 @@ contextBridge.exposeInMainWorld('desktop', {
   actAll: (k) => ipcRenderer.invoke('ui:act-all', k),
   onValuesChanged: (fn) => ipcRenderer.on('ui:values-changed', (_e, key) => fn(key)),
 })
+

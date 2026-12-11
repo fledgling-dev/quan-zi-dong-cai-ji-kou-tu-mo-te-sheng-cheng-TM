@@ -7,7 +7,7 @@ import type { ProviderSummary, UsageRow, Prices } from "@/lib/ai-usage"
 import { call, fetcher } from "./api"
 
 type Snapshot = {
-  imageProvider: "google" | "qwen" | "seedream"
+  imageProvider: "google" | "qwen" | "relay" | "seedream"
   keys: Record<"qwen" | "ark" | "volcAk" | "volcSk", { set: boolean; tail: string }>
   qwenModel: string
   qwenBase: string
@@ -29,16 +29,11 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-const KIND: Record<Snapshot["imageProvider"], string> = {
-  google: "Google Gemini（需代理，按你的 Google 账单计费）",
-  qwen: "阿里千问 Qwen-Image（国内直连，支持参考图）",
-  seedream: "豆包 Seedream（国内直连，支持参考图）",
-}
 
 function ProviderCard({ p, onSetBalance }: { p: ProviderSummary; onSetBalance: (amount: number) => Promise<void> }) {
   const [draft, setDraft] = useState("")
   const [busy, setBusy] = useState(false)
-  const free = p.id === "google"
+  const free = p.id === "google" || p.id === "relay"
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3">
       <p className="flex items-baseline justify-between gap-2 text-sm font-medium">
@@ -46,7 +41,7 @@ function ProviderCard({ p, onSetBalance }: { p: ProviderSummary; onSetBalance: (
         <span className="text-xs font-normal text-muted-foreground">{p.calls} 次{p.failed ? `（失败 ${p.failed}）` : ""}</span>
       </p>
       {free ? (
-        <p className="text-xs text-muted-foreground text-pretty">Google 的费用不在这里统计，请到 Google AI Studio 的账单页查看。</p>
+        <p className="text-xs text-muted-foreground text-pretty">仅记录调用，实际费用请查看服务商账单。</p>
       ) : (
         <>
           <dl className="grid grid-cols-3 gap-2 text-xs">
@@ -91,7 +86,7 @@ function ProviderCard({ p, onSetBalance }: { p: ProviderSummary; onSetBalance: (
   )
 }
 
-export function AiProvidersPanel() {
+export function AiProvidersPanel({ledgerOnly=false}:{ledgerOnly?:boolean}) {
   const { data, mutate } = useSWR<Snapshot>("/api/ai/providers", fetcher, { refreshInterval: 15000 })
   const [qwenKey, setQwenKey] = useState("")
   const [arkKey, setArkKey] = useState("")
@@ -113,13 +108,15 @@ export function AiProvidersPanel() {
       await mutate()
       setNote(ok)
       setTimeout(() => setNote(null), 2500)
+      return true
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败")
+      return false
     }
   }
 
   const saveKeys = async () => {
-    await save({ qwenKey, arkKey, volcAk, volcSk, qwenModel: qwenModel ?? undefined, seedreamModel: seedreamModel ?? undefined }, "Key 已保存在本机")
+    if (!await save({ qwenKey, arkKey, volcAk, volcSk, qwenModel: qwenModel ?? undefined, seedreamModel: seedreamModel ?? undefined }, "Key 已保存在本机")) return
     setQwenKey("")
     setArkKey("")
     setVolcAk("")
@@ -145,32 +142,26 @@ export function AiProvidersPanel() {
   return (
     <div className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-medium">AI 模型与费用</h2>
-        <p className="text-xs text-muted-foreground">
+        <h2 className="text-sm font-medium">{ledgerOnly ? "费用账本" : "千问、豆包与火山引擎"}</h2>
+        {ledgerOnly && <p className="text-xs text-muted-foreground">
           累计消耗 <strong className="text-foreground tabular-nums">{yuan(data.usage.total)}</strong> · 今日 <span className="tabular-nums">{yuan(data.usage.today)}</span>
-        </p>
+        </p>}
       </div>
 
-      <Field label="AI 模特图 / 商品标题 / 印花修复 / 二创的默认服务商">
-        <select className="h-9 w-full max-w-md rounded-md border border-input bg-background px-2 text-sm" value={data.imageProvider} onChange={(e) => save({ imageProvider: e.target.value }, "已切换模型")}>
-          {(Object.keys(KIND) as (keyof typeof KIND)[]).map((k) => (
-            <option key={k} value={k}>
-              {KIND[k]}
-            </option>
-          ))}
-        </select>
-      </Field>
 
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+
+      {ledgerOnly && <><div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {data.usage.providers.map((p) => (
-          <ProviderCard key={p.id} p={p} onSetBalance={(amount) => save({ balance: { provider: p.id, amount } }, "余额已更新")} />
+          <ProviderCard key={p.id} p={p} onSetBalance={async (amount) => { await save({ balance: { provider: p.id, amount } }, "余额已更新") }} />
         ))}
       </div>
       <p className="text-xs text-muted-foreground text-pretty">
-        平台接口不会返回账户金额，所以这里按「调用次数 x 单价」累计，余额 = 你填写的余额 - 填写之后的花费。每次到平台充值或核对后，把余额重新填一次即可。失败的调用不计费。
+        按图片数量或视觉模型实际返回的 Token 用量估算。Gemini 和中转站只记录调用，金额请查看服务商账单。
       </p>
 
-      <details className="rounded-lg border border-border p-3" open={!data.keys.qwen.set && !data.keys.ark.set && !data.keys.volcAk.set}>
+      </>}
+      {ledgerOnly && <p role="status">{error || note}</p>}
+      {!ledgerOnly && (<details className="rounded-lg border border-border p-3" open>
         <summary className="cursor-pointer text-sm font-medium">接口 Key 与模型名</summary>
         <div className="mt-3 grid gap-3 md:grid-cols-2">
           <Field label={`阿里百炼 API Key（${keyHint(data.keys.qwen)}）`}>
@@ -200,9 +191,9 @@ export function AiProvidersPanel() {
           {error && <span role="alert" className="text-xs text-red-700">{error}</span>}
         </div>
         <p className="mt-2 text-xs text-muted-foreground text-pretty">Key 只保存在本机，页面不会再显示原文。千问、豆包、火山都是国内服务，直连本机网络，不走 Google 的代理。</p>
-      </details>
+      </details>)}
 
-      <details className="rounded-lg border border-border p-3">
+      {ledgerOnly && <><details className="rounded-lg border border-border p-3">
         <summary className="cursor-pointer text-sm font-medium">单价（元，可按你的实际套餐修改）</summary>
         <div className="mt-3 grid gap-3 md:grid-cols-4">
           {priceField("qwenOut", "千问：每张生成")}
@@ -238,7 +229,7 @@ export function AiProvidersPanel() {
                   <td className="max-w-40 truncate" title={r.model}>{r.model}</td>
                   <td className={`text-right tabular-nums ${r.ok ? "" : "text-red-700"}`} title={r.note}>
                     {r.ok
-                      ? r.provider === "google" || r.note.includes("未设置标题单价") || r.note.includes("用量不完整")
+                      ? r.provider === "google" || r.provider === "relay" || r.note.includes("未设置标题单价") || r.note.includes("用量不完整")
                         ? "—"
                         : yuan(r.cost)
                       : "失败"}
@@ -248,7 +239,7 @@ export function AiProvidersPanel() {
             </tbody>
           </table>
         )}
-      </details>
+      </details></>}
     </div>
   )
 }

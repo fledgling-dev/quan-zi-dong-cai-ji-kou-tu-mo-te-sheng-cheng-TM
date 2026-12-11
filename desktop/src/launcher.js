@@ -41,3 +41,7 @@ document.getElementById('host-ai-save').addEventListener('click', async (e) => {
 })
 
 refreshHost()
+
+document.getElementById('lingtu-print-open').addEventListener('click', () => {
+  window.desktop.openLingtuPrint()
+})

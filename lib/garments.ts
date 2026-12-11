@@ -26,7 +26,7 @@ export type Garment = {
 export type Spot = { px?: number; py: number; pw: number; maxH: number }
 
 // 用户自定义类型只存这几个字段，落点用通用的 T 恤默认值。
-export type CustomGarmentSpec = { id: string; name: string; wear: string; sides: Side[] }
+export type CustomGarmentSpec = { id: string; name: string; wear: string; sides: Side[]; dual?: boolean }
 
 const BUILTIN_GARMENTS: Garment[] = [
   {
@@ -161,6 +161,7 @@ function buildCustom(spec: CustomGarmentSpec): Garment {
     sides: spec.sides.length ? spec.sides : ["front", "back"],
     front: { py: 0.4, pw: 0.34, maxH: 0.34 },
     back: { py: 0.25, pw: 0.42, maxH: 0.42 },
+    dual: spec.dual ? {back:{px:0.5,py:0.24,pw:0.5,maxH:0.4},front:{px:0.42,py:0.38,pw:0.2,maxH:0.14},crop:0.2} : undefined,
     custom: true,
   }
 }

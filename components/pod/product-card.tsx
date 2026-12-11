@@ -4,7 +4,6 @@ import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import type { BlankModel, Product } from "@/lib/db"
 import { GARMENTS, garmentOf, modelColor } from "@/lib/garments"
-import { currentProviderChoice, ImageProviderSelect } from "./image-provider-select"
 import { call, fileUrl, LANGS } from "./api"
 import { ImageLightbox, type LightboxImage } from "./image-lightbox"
 import { readTargets, StyleColorPicker } from "./style-color-picker"
@@ -63,6 +62,13 @@ function Thumb({
 }
 
 const extOf = (rel: string) => rel.split("?")[0].split(".").pop() || "png"
+
+type VariantTitle={garmentName:string;color_scope:string;title:string;title_zh:string;keywords:string|null}
+function VariantTitles({id}:{id:number}) {
+ const [data,setData]=useState<{current:VariantTitle[];history:VariantTitle[]}|null>(null)
+ const [error,setError]=useState("")
+ return <details className="rounded border p-2 text-xs" onToggle={e=>{if(e.currentTarget.open){fetch(`/api/title-history?id=${id}`).then(async r=>{if(!r.ok)throw new Error('读取失败');setData(await r.json())}).catch(()=>setError('读取失败'))}}}><summary className="cursor-pointer">查看各款式标题及历史标题</summary>{error&&<p>{error}</p>}{data&&<div className="mt-2 space-y-2">{data.current.length===0&&<p>暂无款式标题</p>}{data.current.map((x,i)=><div key={i} className="rounded border p-2"><p>{x.garmentName} · {x.color_scope==='*'?'不指定颜色':x.color_scope}</p><p className="whitespace-pre-wrap break-words">{x.title}</p>{x.title_zh&&<p>中文：{x.title_zh}</p>}<details><summary className="cursor-pointer">本款关键词</summary><p className="whitespace-pre-wrap">{x.keywords||'旧记录未单独保存关键词'}</p></details></div>)}<details><summary className="cursor-pointer">重写前的历史标题（{data.history.length}）</summary>{data.history.length===0?<p>暂无记录；升级前未保存的历史无法自动找回。</p>:data.history.map((x,i)=><p key={i} className="mt-1 break-words">{x.garmentName} · {x.color_scope} · {x.title} {x.title_zh} {x.keywords}</p>)}</details></div>}</details>
+}
 
 export function ProductCard({
   product: p,
@@ -139,7 +145,7 @@ export function ProductCard({
     setBusy(step)
     setError(null)
     try {
-      await call(`/api/products/${p.id}/run`, "POST", { step, provider: currentProviderChoice(), ...extra })
+      await call(`/api/products/${p.id}/run`, "POST", { step, ...extra })
     } catch (e) {
       setError(e instanceof Error ? e.message : "处理失败")
     } finally {
@@ -264,8 +270,9 @@ export function ProductCard({
           <label htmlFor={`title-${p.id}`} className="text-xs text-muted-foreground">
             新标题（{p.title_lang || p.lang}）
           </label>
-          {p.new_title_zh && <span className="truncate text-xs text-muted-foreground">中文：{p.new_title_zh}</span>}
+          {p.new_title_zh && <span className="break-words text-xs text-muted-foreground">中文：{p.new_title_zh}</span>}
         </div>
+        <VariantTitles id={p.id}/>
         <textarea
           id={`title-${p.id}`}
           value={title}
@@ -404,7 +411,7 @@ export function ProductCard({
         <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("title", { lang: p.lang })}>
           {busy === "title" ? "生成中…" : "生成标题"}
         </Button>
-        <ImageProviderSelect local className="h-8 text-xs" />
+
         <Button size="sm" variant="outline" disabled={!!busy || !p.print_image} onClick={() => run("model", { modelId: p.model_id })}>
           {busy === "model" ? "合成中…" : "生成模特图"}
         </Button>

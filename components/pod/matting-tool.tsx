@@ -43,7 +43,7 @@ let nextId = 1
 
 function toQuery(p: MattingPrefs) {
   return new URLSearchParams({
-    mode: p.mode,
+
     shirt: p.shirt,
     sensitivity: String(p.sensitivity),
     feather: String(p.feather),
@@ -66,7 +66,7 @@ function EngineBanner({ cfg }: { cfg: Config }) {
     return (
       <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         抠图引擎未就绪：{e.error}
-        {!cfg.builtin && "。网页版没有内置引擎，请使用 Windows 桌面版，或在本机运行 python sub_machine.py --serve 3211 后在下方「引擎与 Google AI」填入地址。"}
+        {!cfg.builtin && "。网页版没有内置引擎，请使用 Windows 桌面版，或在本机运行 python sub_machine.py --serve 3211 后在「API 设置 → 接口配置」填入地址。"}
       </p>
     )
   }
@@ -77,7 +77,7 @@ function EngineBanner({ cfg }: { cfg: Config }) {
       {light && e.upgrade === "downloading" && "（轻量版，正在后台下载完整 U2-Net，约 170MB，完成后自动切换）"}
       {light && e.upgrade === "failed" && `（轻量版；完整模型下载失败：${e.upgradeError}。模型下载走本机网络，可稍后重试）`}
       {light && (!e.upgrade || e.upgrade === "idle") && "（轻量版，精度略低）"}
-      {!light && "（完整版）"} · Google AI {cfg.hasGoogleKey ? `已开通（…${cfg.googleKeyTail}）` : "未填 Key，仅本地抠图"}
+      {!light && "（完整版）"} · Google AI {cfg.hasGoogleKey ? `已保存（…${cfg.googleKeyTail}）` : "未填 Google Key"}
     </p>
   )
 }
@@ -91,25 +91,21 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   )
 }
 
-export function MattingTool({ onSaved }: { onSaved: () => void }) {
-  const { data: cfg, mutate: mutateCfg } = useSWR<Config>("/api/matting/config", fetcher, {
+export function MattingTool({ onSaved, openApi }: { openApi:()=>void; onSaved: () => void }) {
+  const { data: cfg, isValidating } = useSWR<Config>("/api/matting/config", fetcher, {
     refreshInterval: (d) => (d?.engine.online && d.engine.upgrade !== "downloading" ? 15000 : 3000),
   })
   const [prefs, setPrefs] = useState<MattingPrefs | null>(null)
   const [items, setItems] = useState<Item[]>([])
   const [running, setRunning] = useState(false)
   const [drag, setDrag] = useState(false)
-  const [googleKey, setGoogleKey] = useState("")
-  const [proxy, setProxy] = useState<string | null>(null)
-  const [engineUrl, setEngineUrl] = useState<string | null>(null)
-  const [note, setNote] = useState("")
   const stop = useRef(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const loaded = useRef(false)
 
   useEffect(() => {
-    if (cfg && !prefs) setPrefs(cfg.prefs)
-  }, [cfg, prefs])
+    if (cfg && !prefs && !isValidating) setPrefs(cfg.prefs)
+  }, [cfg, prefs, isValidating])
 
   useEffect(() => {
     if (!prefs) return
@@ -117,7 +113,8 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
       loaded.current = true
       return
     }
-    const t = setTimeout(() => call("/api/matting/config", "PUT", { prefs }).catch(() => {}), 500)
+    const {mode: _mode, ...options} = prefs
+    const t = setTimeout(() => call("/api/matting/config", "PUT", { prefs:options }).catch(() => {}), 500)
     return () => clearTimeout(t)
   }, [prefs])
 
@@ -206,24 +203,6 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
     }
   }
 
-  async function saveEngine() {
-    await call("/api/matting/config", "PUT", {
-      ...(googleKey ? { googleKey } : {}),
-      ...(proxy !== null ? { proxy } : {}),
-      ...(engineUrl !== null ? { engineUrl } : {}),
-    })
-    setGoogleKey("")
-    setNote("已保存")
-    mutateCfg()
-    setTimeout(() => setNote(""), 2000)
-  }
-
-  async function retryModelDownload() {
-    await saveEngine()
-    await fetch("/api/matting/upgrade", { method: "POST" }).catch(() => {})
-    mutateCfg()
-  }
-
   if (!cfg || !prefs) return <p className="py-16 text-center text-sm text-muted-foreground">加载中…</p>
 
   const waiting = items.filter((i) => i.status === "wait" || i.status === "fail").length
@@ -237,16 +216,6 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
         <aside className="flex flex-col gap-4">
           <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4">
             <h2 className="text-sm font-medium">抠图设置</h2>
-            <Field label="抠图方式">
-              <select className={inputCls} value={prefs.mode} onChange={(e) => patch({ mode: e.target.value as MattingPrefs["mode"] })}>
-                <option value="auto">Google AI + 本地兜底（推荐）</option>
-                <option value="local">仅本地 U2-Net（免费、离线）</option>
-                <option value="ai">仅 Google AI</option>
-                <option value="qwen">阿里千问 Qwen-Image 重绘提取（按张收费）</option>
-                <option value="seedream">豆包 Seedream 重绘提取（按张收费）</option>
-                <option value="volc">火山抠图 API（按次收费，最便宜）</option>
-              </select>
-            </Field>
             <Field label="衣服颜色">
               <select className={inputCls} value={prefs.shirt} onChange={(e) => patch({ shirt: e.target.value as MattingPrefs["shirt"] })}>
                 <option value="auto">自动识别</option>
@@ -307,36 +276,7 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
             </Field>
           </div>
 
-          <details className="rounded-xl border border-border bg-card p-4 text-sm" open={!cfg.hasGoogleKey}>
-            <summary className="cursor-pointer font-medium">引擎与 Google AI</summary>
-            <div className="mt-3 flex flex-col gap-3">
-              <Field label={cfg.hasGoogleKey ? `Google API Key（已保存 …${cfg.googleKeyTail}，重新填写会覆盖）` : "Google API Key（AIza 开头，到 aistudio.google.com 免费申请）"}>
-                <input className={inputCls} type="password" autoComplete="off" value={googleKey} onChange={(e) => setGoogleKey(e.target.value)} placeholder="AIza…" />
-              </Field>
-              <Field label="访问 Google AI 的代理（可选，例如 http://127.0.0.1:7890；只有谷歌模型走它，其他功能一律走本机网络）">
-                <input className={inputCls} value={proxy ?? cfg.proxy} onChange={(e) => setProxy(e.target.value)} placeholder="不用代理就留空" />
-              </Field>
-              {!cfg.builtin && (
-                <Field label="抠图引擎地址（本机运行 sub_machine.py --serve 3211 时填 http://127.0.0.1:3211）">
-                  <input className={inputCls} value={engineUrl ?? cfg.engineUrl} onChange={(e) => setEngineUrl(e.target.value)} placeholder="http://127.0.0.1:3211" />
-                </Field>
-              )}
-              <div className="flex items-center gap-2">
-                <Button size="sm" onClick={saveEngine}>
-                  保存
-                </Button>
-                {cfg.engine.online && cfg.engine.model === "u2netp.onnx" && cfg.engine.upgrade !== "downloading" && (
-                  <Button size="sm" variant="outline" onClick={retryModelDownload}>
-                    下载完整模型
-                  </Button>
-                )}
-                {note && <span className="text-xs text-emerald-700">{note}</span>}
-              </div>
-              <p className="text-xs text-muted-foreground text-pretty">
-                Key 只保存在本机，用于「自动」模式在本地抠不干净时调用 Google 图片模型出轮廓遮罩；印花颜色始终取自原图像素，不会被 AI 重画。
-              </p>
-            </div>
-          </details>
+          <Button variant="outline" onClick={openApi}>API 设置 · 抠图引擎与 Google AI →</Button>
         </aside>
 
         <div className="flex min-w-0 flex-col gap-4">
@@ -441,4 +381,65 @@ export function MattingTool({ onSaved }: { onSaved: () => void }) {
       </div>
     </section>
   )
+}
+
+export function EngineSettings(){
+  const { data: cfg, mutate: mutateCfg } = useSWR<Config>("/api/matting/config", fetcher, {
+    refreshInterval: (d) => (d?.engine.online && d.engine.upgrade !== "downloading" ? 15000 : 3000),
+  })
+  const [googleKey, setGoogleKey] = useState("")
+  const [proxy, setProxy] = useState<string | null>(null)
+  const [engineUrl, setEngineUrl] = useState<string | null>(null)
+  const [note, setNote] = useState("")
+  async function saveEngine() {
+    try { await call("/api/matting/config", "PUT", {
+      ...(googleKey.trim() ? { googleKey } : {}),
+      ...(proxy !== null ? { proxy } : {}),
+      ...(engineUrl !== null ? { engineUrl } : {}),
+    })
+    setGoogleKey("")
+    setNote("已保存")
+    await mutateCfg()
+    return true
+    }catch(e){setNote(e instanceof Error?e.message:"保存失败");return false}
+  }
+
+  async function retryModelDownload() {
+    if(!await saveEngine()) return
+    await fetch("/api/matting/upgrade", { method: "POST" }).catch(() => {})
+    mutateCfg()
+  }
+
+  if(!cfg) return <p>正在读取引擎设置…</p>
+ return <div className="space-y-4"><EngineBanner cfg={cfg}/>          <details className="rounded-xl border border-border bg-card p-4 text-sm" open>
+            <summary className="cursor-pointer font-medium">Gemini 与本机引擎</summary>
+            <div className="mt-3 flex flex-col gap-3">
+<Field label={cfg.hasGoogleKey ? `Google API Key（已保存 …${cfg.googleKeyTail}，重新填写会覆盖）` : "Google API Key（AIza 开头，到 aistudio.google.com 免费申请）"}>
+                <input className={inputCls} type="password" autoComplete="off" value={googleKey} onChange={(e) => setGoogleKey(e.target.value)} placeholder="AIza…" />
+              </Field>
+              <Field label="访问 Google AI 的代理（可选，例如 http://127.0.0.1:7890；只有谷歌模型走它，其他功能一律走本机网络）">
+                <input className={inputCls} value={proxy ?? cfg.proxy} onChange={(e) => setProxy(e.target.value)} placeholder="不用代理就留空" />
+              </Field>
+              {!cfg.builtin && (
+                <Field label="抠图引擎地址（本机运行 sub_machine.py --serve 3211 时填 http://127.0.0.1:3211）">
+                  <input className={inputCls} value={engineUrl ?? cfg.engineUrl} onChange={(e) => setEngineUrl(e.target.value)} placeholder="http://127.0.0.1:3211" />
+                </Field>
+              )}
+              <div className="flex items-center gap-2">
+                <Button size="sm" onClick={saveEngine}>
+                  保存
+                </Button>
+                {cfg.engine.online && cfg.engine.model === "u2netp.onnx" && cfg.engine.upgrade !== "downloading" && (
+                  <Button size="sm" variant="outline" onClick={retryModelDownload}>
+                    下载完整模型
+                  </Button>
+                )}
+                {note && <span className="text-xs text-foreground">{note}</span>}
+              </div>
+              <p className="text-xs text-muted-foreground text-pretty">
+                Gemini 标题、生图、印花正反面识别与 Google 抠图共用这个 Key。仅本地 U2-Net 无需填写。
+              </p>
+            </div>
+          </details>
+</div>
 }

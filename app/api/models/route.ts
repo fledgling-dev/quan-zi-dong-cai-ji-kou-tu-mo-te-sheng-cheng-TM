@@ -1,11 +1,13 @@
+import { parseModelAttributes } from "@/lib/model-attributes"
 import { NextResponse } from "next/server"
-import { db } from "@/lib/db"
+import { db, listBlankModels } from "@/lib/db"
 import { generateBlankModel } from "@/lib/compose"
 import { syncBlankModels } from "@/lib/qualify"
-import { parseImageProvider } from "@/lib/ai-image"
+import { parseImageProvider, type ImageProvider } from "@/lib/ai-image"
 import { COLOR_NAMES, colorOf, garmentOf, hasGarment } from "@/lib/garments"
 
 export const maxDuration = 300
+export async function GET() { const profiles = db().prepare("SELECT garment,name,attributes FROM garment_profiles").all() as {garment:string;name:string;attributes:string}[]; const byGarment = new Map(profiles.map(p=>[p.garment,p])); return NextResponse.json({ models: listBlankModels().map(m=>({...m,profileName:byGarment.get(m.garment)?.name||"",effectiveTitleAttributes:JSON.stringify({...parseModelAttributes(byGarment.get(m.garment)?.attributes),...parseModelAttributes(m.title_attributes)})})) }) }
 
 // Generates one blank (print-free) male model wearing a black or white tee into the shared model library.
 export async function POST(req: Request) {
@@ -25,7 +27,7 @@ export async function POST(req: Request) {
       body.color,
       body.side === "back" ? "back" : "front",
       body.gender === "female" ? "female" : "male",
-      parseImageProvider(body.provider),
+      undefined,
     )
     await syncBlankModels(true).catch(() => {})
     return NextResponse.json({ ok: true, model })
@@ -51,6 +53,7 @@ export async function PATCH(req: Request) {
     color?: string
     garment?: string
     side?: string
+    title_attributes?: unknown
   }
   const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, Number(v)))
   const sets: string[] = []
@@ -71,6 +74,7 @@ export async function PATCH(req: Request) {
   if (body.dpy !== undefined) (sets.push("dpy = ?"), args.push(clamp(body.dpy, 0.05, 0.7)))
   if (body.dpw !== undefined) (sets.push("dpw = ?"), args.push(clamp(body.dpw, 0.05, 0.7)))
   if (body.side === "front" || body.side === "back") (sets.push("side = ?"), args.push(body.side))
+  if (body.title_attributes !== undefined) (sets.push("title_attributes = ?"), args.push(JSON.stringify(parseModelAttributes(body.title_attributes))))
   if (sets.length) db().prepare(`UPDATE blank_models SET ${sets.join(", ")} WHERE id = ?`).run(...args, body.id)
   return NextResponse.json({ ok: true })
 }

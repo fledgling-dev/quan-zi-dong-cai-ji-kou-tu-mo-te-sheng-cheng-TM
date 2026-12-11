@@ -4,11 +4,12 @@ import { useSyncExternalStore } from "react"
 import useSWR from "swr"
 import { fetcher } from "./api"
 
-export type ProviderChoice = "" | "google" | "qwen" | "seedream"
+export type ProviderChoice = "" | "google" | "qwen" | "relay" | "seedream"
 
 const LABELS: Record<Exclude<ProviderChoice, "">, string> = {
   google: "Google Gemini",
   qwen: "通义千问",
+  relay: "AI 中转站",
   seedream: "即梦 Seedream",
 }
 

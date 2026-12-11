@@ -48,6 +48,7 @@ export type Product = {
 }
 
 export type BlankModel = {
+  title_attributes?: string | null
   id: number
   tone: Tone
   side: Side
@@ -206,6 +207,29 @@ function open(): DatabaseSync {
       // column already exists
     }
   }
+  db.exec(`CREATE TABLE IF NOT EXISTS print_resolution (product_id INTEGER PRIMARY KEY, image TEXT NOT NULL, width INTEGER, height INTEGER, effective_width INTEGER, error TEXT, checked_at TEXT NOT NULL)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS product_variant_titles (product_id INTEGER NOT NULL, garment TEXT NOT NULL, color_scope TEXT NOT NULL, title TEXT NOT NULL, title_zh TEXT NOT NULL DEFAULT '', updated_at TEXT NOT NULL, PRIMARY KEY(product_id, garment, color_scope))`)
+  try { db.exec("ALTER TABLE product_variant_titles ADD COLUMN keywords TEXT") } catch { /* already exists */ }
+  try { db.exec("ALTER TABLE product_variant_titles ADD COLUMN design_desc TEXT") } catch { /* already exists */ }
+  db.exec(`CREATE TABLE IF NOT EXISTS garment_profiles (garment TEXT PRIMARY KEY, name TEXT NOT NULL DEFAULT '', attributes TEXT NOT NULL DEFAULT '{}', updated_at TEXT NOT NULL)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS title_history (id INTEGER PRIMARY KEY AUTOINCREMENT, product_id INTEGER NOT NULL, garment TEXT NOT NULL, color_scope TEXT NOT NULL, title TEXT NOT NULL, title_zh TEXT NOT NULL DEFAULT '', keywords TEXT, saved_at TEXT NOT NULL)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS garment_export_codes (garment TEXT PRIMARY KEY, code INTEGER NOT NULL UNIQUE)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS title_design_cache (image_hash TEXT PRIMARY KEY, design TEXT NOT NULL, updated_at TEXT NOT NULL)`)
+  db.exec(`CREATE TABLE IF NOT EXISTS image_reviews (
+    product_id INTEGER NOT NULL, variant TEXT NOT NULL, image TEXT NOT NULL,
+    status TEXT NOT NULL, updated_at TEXT NOT NULL,
+    PRIMARY KEY(product_id, variant)
+  )`)
+  db.exec(`CREATE TABLE IF NOT EXISTS image_origins (
+    image TEXT PRIMARY KEY, source TEXT NOT NULL, model_ids TEXT,
+    created_at TEXT NOT NULL
+  )`)
+  if(!db.prepare("SELECT 1 FROM pragma_table_info('blank_models') WHERE name='title_attributes'").get()) db.exec("ALTER TABLE blank_models ADD COLUMN title_attributes TEXT")
+  db.exec(`CREATE TRIGGER IF NOT EXISTS save_previous_title BEFORE UPDATE OF new_title ON products
+    WHEN trim(COALESCE(OLD.new_title,''))!='' AND OLD.new_title IS NOT NEW.new_title
+    BEGIN INSERT INTO title_history(product_id,garment,color_scope,title,title_zh,keywords,saved_at)
+    VALUES(OLD.id,'__general__','*',OLD.new_title,COALESCE(OLD.new_title_zh,''),OLD.keywords,datetime('now')); END`)
+  db.exec("CREATE TABLE IF NOT EXISTS product_reviews (product_id INTEGER PRIMARY KEY, status TEXT NOT NULL)")
   db.exec("CREATE TABLE IF NOT EXISTS public_urls (hash TEXT PRIMARY KEY, url TEXT NOT NULL)")
   for (const stmt of [
     "ALTER TABLE products ADD COLUMN qualified INTEGER NOT NULL DEFAULT 0",
@@ -334,11 +358,14 @@ export function listProducts(): Product[] {
   return db().prepare("SELECT * FROM products WHERE trashed_at IS NULL ORDER BY id DESC").all() as Product[]
 }
 
+export function minimumWidth(n?:number){return n && Number.isSafeInteger(n) && n>0 && n<=100000 ? n : 2362}
 export type ProductQuery = {
   page?: number
   size?: number
   q?: string
   status?: string
+  resolution?: string
+  minWidth?: number
   hasPrint?: boolean
   tone?: string
   printFrom?: string
@@ -377,13 +404,18 @@ function productClause(o: ProductQuery): { clause: string; args: (string | numbe
     where.push("cut_status = ?")
     args.push(o.status)
   }
+  const resolution = o.resolution
+  if (resolution === 'low' || resolution === 'high') where.push(`EXISTS (SELECT 1 FROM print_resolution r WHERE r.product_id=products.id AND r.image=products.print_image AND r.error IS NULL AND r.effective_width ${resolution === 'low' ? '<' : '>='} ${minimumWidth(o.minWidth)})`)
+  else if (resolution === 'failed') where.push("EXISTS (SELECT 1 FROM print_resolution r WHERE r.product_id=products.id AND r.image=products.print_image AND r.error IS NOT NULL)")
+  else if (resolution === 'unscanned') where.push("print_image IS NOT NULL AND NOT EXISTS (SELECT 1 FROM print_resolution r WHERE r.product_id=products.id AND r.image=products.print_image)")
   if (o.hasPrint) where.push("print_image IS NOT NULL")
   if (o.tone === "black" || o.tone === "white") {
     where.push("print_tone = ?")
     args.push(o.tone)
   }
   if (o.printFrom || o.printUntil) {
-    const importedAt = "COALESCE(print_imported_at, CASE WHEN created_by = '同步' OR cut_by = '导入' THEN created_at END)"
+    // 有印花入库时间时优先使用；本机抠图和旧记录用商品首次入库日期。
+    const importedAt = "COALESCE(NULLIF(print_imported_at, ''), created_at)"
     where.push("print_image IS NOT NULL")
     if (o.printFrom) {
       where.push(`${importedAt} >= ?`)

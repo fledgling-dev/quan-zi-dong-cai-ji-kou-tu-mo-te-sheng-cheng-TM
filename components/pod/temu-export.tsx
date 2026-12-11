@@ -1,5 +1,7 @@
 "use client"
 
+import useSWR from "swr"
+import { fetcher } from "./api"
 import { Button } from "@/components/ui/button"
 import { COLORS, GARMENTS } from "@/lib/garments"
 import { patchExport, startTemuExport, useTemuExport, type ExportForm } from "./temu-export-store"
@@ -38,7 +40,7 @@ export function TemuExportStatusBar() {
 
 export function TemuExport({ selectedIds, total }: { selectedIds: number[]; total: number }) {
   const { open, busy, message, progress, garments, colors, form } = useTemuExport()
-
+  const {data:profileData}=useSWR<{profiles:{garment:string;name:string}[]}>("/api/garment-profiles",fetcher)
   const set = <K extends keyof ExportForm>(key: K, value: ExportForm[K]) => patchExport({ form: { ...form, [key]: value } })
   const scope = selectedIds.length > 0 ? `已选 ${selectedIds.length} 个` : `全部 ${total} 个`
   const percent = progress && progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : null
@@ -69,7 +71,7 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
                     onChange={() => patchExport({ garments: toggle(garments, g.id) })}
                   />
                   {g.code ? `${g.code} ` : ""}
-                  {g.name}
+                  {profileData?.profiles.find(p=>p.garment===g.id)?.name || g.name}
                 </label>
               ))}
             </div>
@@ -97,7 +99,7 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
           </fieldset>
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <div className="col-span-2 md:col-span-4">
-              <Field label="图片地址前缀（留空：已在「分机与安装」里填了图床令牌，或已联网验证卡密时，自动把图片传到公网，妙手可直接读取；手动填写则用你自己的公网域名）">
+              <Field label="图片地址前缀（留空：已在「API 设置 → 图床配置」里填了图床令牌，或已联网验证卡密时，自动把图片传到公网，妙手可直接读取；手动填写则用你自己的公网域名）">
                 <input
                   className={FIELD}
                   placeholder="https://你的域名"
@@ -106,15 +108,10 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
                 />
               </Field>
             </div>
-            <Field label="货币类型">
-              <input className={FIELD} value={form.currency} onChange={(e) => set("currency", e.target.value)} />
-            </Field>
-            <Field label="SKU 售价">
-              <input className={FIELD} value={form.price} onChange={(e) => set("price", e.target.value)} />
-            </Field>
-            <Field label="SKU 库存">
-              <input className={FIELD} value={form.stock} onChange={(e) => set("stock", e.target.value)} />
-            </Field>
+            <Field label="产地（必填，例如：中国-福建省）"><input className={FIELD} value={form.origin} onChange={e=>set("origin",e.target.value)} placeholder="填写真实产地"/></Field>
+            <Field label="是否定制品"><select className={FIELD} value={form.customProduct} onChange={e=>set("customProduct",e.target.value)}><option>否</option><option>是</option></select></Field>
+            <Field label="是否敏感属性"><select className={FIELD} value={form.sensitive} onChange={e=>set("sensitive",e.target.value)}><option>否</option><option>是</option></select></Field>
+            <Field label="供货价（CNY）"><input className={FIELD} value={form.price} onChange={e=>set("price",e.target.value)}/></Field>
             <Field label="SKU 尺寸 (CM)">
               <input className={FIELD} value={form.dimensions} onChange={(e) => set("dimensions", e.target.value)} />
             </Field>
@@ -130,7 +127,17 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
               <input className={FIELD} value={form.weightStep} onChange={(e) => set("weightStep", e.target.value)} />
             </Field>
           </div>
+          <p className="text-xs text-muted-foreground">新版模板使用人民币供货价，不含库存列；产品标题优先中文参考标题，英文标题优先新标题。请核实产地和商品属性。</p>
           <div className="flex flex-wrap items-center gap-3">
+            <label className="flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={form.reviewedOnly} onChange={(e) => set("reviewedOnly", e.target.checked)} />
+              只导出筛查中已保留的对应款式和颜色
+            </label>
+            {form.reviewedOnly && <label className="flex items-center gap-2 text-sm">已保留图片来源
+              <select className="rounded border p-1" value={form.reviewSource} onChange={e => set('reviewSource', e.target.value)}>
+                <option value="all">全部来源</option><option value="local">本机生成</option><option value="sync">同步所得</option><option value="unknown">来源不明</option>
+              </select>
+            </label>}
             <label className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={form.withImages} onChange={(e) => set("withImages", e.target.checked)} />
               同时打包模特图 / 印花图 / 原主图
@@ -145,6 +152,7 @@ export function TemuExport({ selectedIds, total }: { selectedIds: number[]; tota
               </span>
             )}
           </div>
+
         </div>
       )}
     </div>

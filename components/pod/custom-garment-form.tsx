@@ -22,6 +22,7 @@ export function CustomGarmentForm({
   const [wear, setWear] = useState("")
   const [front, setFront] = useState(true)
   const [back, setBack] = useState(true)
+  const [dual, setDual] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -32,10 +33,12 @@ export function CustomGarmentForm({
       const res = await call<{ garment: CustomGarmentSpec }>("/api/garments", "POST", {
         name,
         wear,
+        dual,
         sides: [front && "front", back && "back"].filter(Boolean),
       })
       setName("")
       setWear("")
+      setDual(false)
       onChanged()
       onCreated(res.garment.id)
       setOpen(false)
@@ -61,7 +64,7 @@ export function CustomGarmentForm({
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-3">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         <Button size="sm" variant="outline" aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? "收起" : "添加自定义类型"}
+          {open ? "收起" : "添加服装款式"}
         </Button>
         {custom.length === 0 && !open && <span className="text-xs text-muted-foreground">内置款式不够用时，可以自己加，例如「卫衣」「Polo 衫」。</span>}
         {custom.map((g) => (
@@ -76,7 +79,7 @@ export function CustomGarmentForm({
       {open && (
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <input aria-label="类型名称" className={`${inputCls} w-48`} placeholder="类型名称，例如 卫衣" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} />
+            <input aria-label="类型名称" className={`${inputCls} w-48`} placeholder="款式名称，例如 水洗短袖 T" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} />
             <label className="flex items-center gap-1.5 text-xs">
               <input type="checkbox" checked={front} onChange={(e) => setFront(e.target.checked)} />
               可印正面
@@ -85,10 +88,11 @@ export function CustomGarmentForm({
               <input type="checkbox" checked={back} onChange={(e) => setBack(e.target.checked)} />
               可印背面
             </label>
-            <Button size="sm" disabled={busy || !name.trim() || (!front && !back)} onClick={add}>
+            <Button size="sm" disabled={busy || !name.trim() || (!front && !back) || (dual && (!front || !back))} onClick={add}>
               {busy ? "添加中…" : "添加"}
             </Button>
           </div>
+          <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={dual} onChange={e=>setDual(e.target.checked)} />双面印花（需选正面和背面）</label>
           <textarea
             aria-label="衣服描述（英文，可选）"
             className="min-h-16 rounded-md border border-input bg-background px-2 py-1.5 text-sm"

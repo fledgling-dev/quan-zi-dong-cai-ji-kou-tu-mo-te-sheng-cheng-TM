@@ -106,7 +106,7 @@ export function ImageHostPanel() {
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-card p-5">
       <h2 className="text-base font-semibold">发布用图床（妙手 / TEMU 抓图）</h2>
       <p className="text-sm leading-relaxed text-muted-foreground text-pretty">
-        妙手要从公网下载图片，本机地址（127.0.0.1）它访问不到。填上聚合图床 superbed.cn 的令牌后，之后生成的每一张图（原图、印花、模特图）都会自动同步到图床，导出 TEMU 表格时直接用图床链接；本机文件丢了也能从图床取回。同一张图不会重复上传。
+        妙手需要公网图片链接。可配置聚合图床令牌并测试上传。商品同步、合格上传和 TEMU 导出仍按原流程执行。
       </p>
       {data?.usage && <UsageBar usage={data.usage} />}
       {data?.usageError && <p className="text-sm text-red-700">读取图床空间失败：{data.usageError}</p>}
@@ -138,7 +138,7 @@ export function ImageHostPanel() {
           {busy === "save" ? "保存中…" : "保存令牌"}
         </Button>
         <Button size="sm" variant="outline" disabled={busy !== null || (!token.trim() && !data?.hasToken)} onClick={test}>
-          {busy === "test" ? "测试中…" : "测试上传"}
+          {busy === "test" ? "测试中…" : "测试聚合图床上传"}
         </Button>
         {data?.hasToken && !data.fromEnv && (
           <Button size="sm" variant="ghost" disabled={busy !== null} onClick={() => save("")}>

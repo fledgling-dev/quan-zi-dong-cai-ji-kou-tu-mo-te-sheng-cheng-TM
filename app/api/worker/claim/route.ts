@@ -19,7 +19,7 @@ export async function POST(req: Request) {
        WHERE id = (
          SELECT id FROM products
          WHERE trashed_at IS NULL AND original_image IS NOT NULL
-           AND (cut_status = 'pending' OR (cut_status = 'cutting' AND updated_at < ?))
+           AND (cut_status = 'pending' OR (cut_status = 'cutting' AND cut_by IS NOT '主机（手动）' AND updated_at < ?))
          ORDER BY id LIMIT 1
        )
        RETURNING id, original_image, original_title`,

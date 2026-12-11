@@ -1,6 +1,9 @@
-import { strToU8, zipSync } from "fflate"
+import { strToU8, strFromU8, unzipSync, zipSync } from "fflate"
+import fs from "node:fs"
+import path from "node:path"
 import type { Product } from "./db"
 import { readFileRel } from "./files"
+import { db } from "./db"
 import type { Garment } from "./garments"
 
 // Column order of the TEMU / ERP bulk-upload template ("模版" sheet).
@@ -31,6 +34,9 @@ export const TEMU_COLUMNS = [
 
 export type TemuOptions = {
   prefix: string
+  origin: string
+  customProduct: string
+  sensitive: string
   currency: string
   price: string
   stock: string
@@ -44,9 +50,12 @@ export type TemuOptions = {
 }
 
 // 一个款式 = 表格里的一个商品；它下面每个颜色一张模特主图，对标 SKU规格1 的颜色
-export type Listing = { product: Product; garment: Garment; variants: { color: string; rel: string }[] }
+export type Listing = { product: Product; garment: Garment; titleOverride?: string; titleZhOverride?: string; variantRequired?: boolean; variants: { color: string; rel: string }[] }
 
 export const DEFAULT_TEMU_OPTIONS: Omit<TemuOptions, "prefix"> = {
+  origin: "",
+  customProduct: "否",
+  sensitive: "否",
   currency: "CNY",
   price: "22",
   stock: "1000",
@@ -83,7 +92,8 @@ export function mainId(p: Product, garmentId = "tee"): string {
     ? "000000"
     : `${pad(d.getUTCFullYear() % 100, 2)}${pad(d.getUTCMonth() + 1, 2)}${pad(d.getUTCDate(), 2)}`
   if (garmentId === "tee") return `50${stamp}${pad(p.id, 7)}`
-  const idx = Math.max(1, ["ls", "ls-milk", "tank", "ls-fade", "tee-2s", "tee-wash", "puffer", "vest"].indexOf(garmentId) + 1)
+  const assigned = db().prepare("SELECT code FROM garment_export_codes WHERE garment=?").get(garmentId) as {code:number}|undefined
+  const idx = assigned?.code ?? Math.max(1, ["ls", "ls-milk", "tank", "ls-fade", "tee-2s", "tee-wash", "puffer", "vest"].indexOf(garmentId) + 1)
   return `51${stamp}${pad(p.id, 5)}${pad(idx, 2)}`
 }
 
@@ -107,39 +117,23 @@ function weightFor(index: number, garmentId: string, o: TemuOptions) {
 
 export function buildRows(listings: Listing[], o: TemuOptions, urlOf: (rel: string) => string): string[][] {
   const rows: string[][] = []
-  for (const { product: p, garment, variants } of listings) {
+  for (const { product: p, garment, variants, titleOverride, titleZhOverride } of listings) {
     if (variants.length === 0) continue
     const id = mainId(p, garment.id)
-    const title = cleanTitle(p)
-    const attrs = garment.area ? `最大设计区域:${garment.area}` : ""
+    const title = titleOverride || cleanTitle(p)
+    const titleZh = (titleOverride ? (titleZhOverride || title) : (p.new_title_zh || p.original_title || title)).replace(/\s+/g, " ").trim()
+    const dims = o.dimensions.split(/[*x×,，\s]+/i).map(x => x.trim()).filter(Boolean)
     variants.forEach((v, ci) => {
-      // 主图和 SKU 图都取这一行自己颜色的模特图，不同颜色的行链接不会相同，避免货不对板
       const main = urlOf(v.rel)
       o.sizes.forEach((size, i) => {
-        rows.push([
-          id,
-          title,
-          o.currency,
-          main,
-          "",
-          "",
-          "",
-          "",
-          "",
-          "",
-          attrs,
-          "",
-          "",
-          "",
-          v.color,
-          size,
-          `${id}${pad(ci + 1, 2)}${pad(i + 1, 2)}`,
-          o.price,
-          urlOf(v.rel),
-          o.stock,
-          weightFor(i, garment.id, o),
-          o.dimensions,
-        ])
+        const row = Array(49).fill("") as string[]
+        row[3]=id; row[4]=titleZh; row[5]=title; row[7]=o.origin
+        row[10]=main; row[11]=o.customProduct; row[12]="颜色"; row[13]=v.color
+        row[14]="尺码"; row[15]=size; row[16]=main
+        row[18]=o.price; row[20]=dims[0] || ""; row[21]=dims[1] || ""; row[22]=dims[2] || ""
+        row[23]=String(Math.round(Number(weightFor(i, garment.id, o))*1000))
+        row[25]=`${id}${pad(ci + 1, 2)}${pad(i + 1, 2)}`; row[26]=o.sensitive
+        rows.push(row)
       })
     })
   }
@@ -160,40 +154,24 @@ function esc(v: string) {
     .replace(/>/g, "&gt;")
 }
 
-// Minimal .xlsx writer: one sheet, every cell an inline string like the original template.
+// Preserve the supplied ERP workbook, including the instruction row and reference sheets.
 export function buildXlsx(rows: string[][]): Uint8Array {
-  const all = [[...TEMU_COLUMNS] as string[], ...rows]
-  const sheetRows = all
-    .map((cells, r) => {
-      const cs = cells
-        .map((v, c) => (v === "" ? "" : `<c r="${colName(c)}${r + 1}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`))
-        .join("")
-      return `<row r="${r + 1}">${cs}</row>`
-    })
-    .join("")
-  const widths = [24, 60, 10, 40, 10, 10, 10, 12, 12, 10, 10, 10, 10, 10, 10, 10, 24, 10, 40, 10, 12, 12]
-  const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join("")
-  const sheet =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
-    `<cols>${cols}</cols><sheetData>${sheetRows}</sheetData></worksheet>`
-  const files: Record<string, Uint8Array> = {
-    "[Content_Types].xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
-    ),
-    "_rels/.rels": strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
-    ),
-    "xl/workbook.xml": strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="模版" sheetId="1" r:id="rId1"/></sheets></workbook>`,
-    ),
-    "xl/_rels/workbook.xml.rels": strToU8(
-      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
-    ),
-    "xl/worksheets/sheet1.xml": strToU8(sheet),
-  }
-  return zipSync(files, { level: 6 })
+  const template = fs.readFileSync(path.join(process.cwd(), "public", "templates", "miaoshou-temu.xlsx"))
+  const files = unzipSync(new Uint8Array(template))
+  const key = "xl/worksheets/sheet1.xml"
+  let sheet = strFromU8(files[key])
+  const dataMatch = sheet.match(/<sheetData>([\s\S]*?)<\/sheetData>/)
+  if (!dataMatch) throw new Error("妙手模板结构不正确")
+  const header = (dataMatch[1].match(/<row\b[^>]*\br="[12]"[^>]*>[\s\S]*?<\/row>/g) || []).join("")
+  if (!header.includes('r="1"') || !header.includes('r="2"')) throw new Error("妙手模板缺少表头或说明行")
+  const generated = rows.map((cells, r) => `<row r="${r + 3}">${cells.map((v,c)=>v === "" ? "" : [18,20,21,22,23].includes(c) ? `<c r="${colName(c)}${r + 3}"><v>${Number(v)}</v></c>` : `<c r="${colName(c)}${r + 3}" t="inlineStr"><is><t xml:space="preserve">${esc(v)}</t></is></c>`).join("")}</row>`).join("")
+  sheet = sheet.replace(dataMatch[0], `<sheetData>${header}${generated}</sheetData>`)
+    .replace(/<mergeCells\b[\s\S]*?<\/mergeCells>/, "")
+    .replace(/<hyperlinks\b[\s\S]*?<\/hyperlinks>/, "")
+    .replace(/<dimension\b[^>]*\/>/, `<dimension ref="A1:AW${Math.max(2, rows.length + 2)}"/>`)
+  files[key] = strToU8(sheet)
+  delete files["xl/worksheets/_rels/sheet1.xml.rels"]
+  return zipSync(files,{level:6})
 }
 
 export async function buildTemuPackage(listings: Listing[], o: TemuOptions, urlOf?: (rel: string) => string) {

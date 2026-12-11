@@ -14,6 +14,7 @@ export async function GET() {
       side: m.side,
       name: m.name,
       note: m.note,
+      title_attributes: m.title_attributes,
       enabled: m.enabled,
       source: m.source,
       px: m.px,
