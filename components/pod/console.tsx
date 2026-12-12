@@ -556,7 +556,7 @@ export function Console() {
                 >
                   清理失败项
                 </Button>
-                <Button
+{data?.canClearLibrary && (                <Button
                   size="sm"
                   variant="ghost"
                   className="text-destructive"
@@ -567,15 +567,15 @@ export function Console() {
                   }}
                 >
                   清空商品库（需密码）
-                </Button>
+                </Button>)}
               </div>
-              {clearOpen && (
+              {data?.canClearLibrary && clearOpen && (
                 <form
                   onSubmit={clearLibrary}
                   className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm"
                 >
                   <label htmlFor="clear-password" className="text-destructive">
-                    将全部 {counts.total} 条商品移到垃圾箱。请输入密码确认：
+                    将全部 {counts.total} 条商品移到垃圾箱。请输入管理员账号密码确认
                   </label>
                   <input
                     id="clear-password"

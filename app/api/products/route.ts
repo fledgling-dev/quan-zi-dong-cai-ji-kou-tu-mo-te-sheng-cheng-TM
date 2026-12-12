@@ -1,3 +1,5 @@
+import {timingSafeEqual} from "node:crypto"
+import {localAdminToken,localAuthenticate} from "@/lib/local-accounts"
 import { NextResponse } from "next/server"
 import { kickAuto } from "@/lib/auto"
 import { deleteProducts, purgeProducts, restoreProducts } from "@/lib/library"
@@ -27,12 +29,21 @@ export async function PATCH(req: Request) {
   return NextResponse.json({ ok: true, count })
 }
 
-const CLEAR_LIBRARY_PASSWORD = "xiapu"
+function canClearLibrary(req: Request) {
+  if(process.env.MT_LOCAL_ACCOUNTS !== "1") return false
+  const value = req.headers.get("cookie")?.split(";").map(v=>v.trim()).find(v=>v.startsWith("mt_library_admin="))?.slice("mt_library_admin=".length)
+  if(!value || !/^[0-9a-f]{64}$/.test(value)) return false
+  const expected=localAdminToken()
+  return !!expected && timingSafeEqual(Buffer.from(value),Buffer.from(expected))
+}
 
 export async function DELETE(req: Request) {
   const body = (await req.json().catch(() => ({}))) as { ids?: number[]; status?: "failed" | "all"; password?: string }
-  if (body.status === "all" && body.password !== CLEAR_LIBRARY_PASSWORD) {
-    return NextResponse.json({ error: "密码不对，商品库没有被清空" }, { status: 403 })
+  if (body.status === "all") {
+    if (!canClearLibrary(req)) return NextResponse.json({error:"只有管理员可以清空商品库"},{status:403})
+    if (typeof body.password !== "string" || body.password.length > 128 || !localAuthenticate("admin", body.password)) {
+      return NextResponse.json({error:"管理员密码错误"},{status:403})
+    }
   }
   const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter(Number.isInteger) : undefined
   const count = await deleteProducts({ ids, status: body.status })
@@ -57,6 +68,7 @@ export async function GET(req: Request) {
   const scope = { resolution:u.searchParams.get("resolution")||"", minWidth:Number(u.searchParams.get("minWidth")), q, status, tone, tryon, only, printFrom, printUntil, trashed: u.searchParams.get("trashed") === "1" }
   const { rows, total } = queryProducts({ page, size, ...scope })
   return NextResponse.json({
+    canClearLibrary: canClearLibrary(req),
     products: rows,
     total,
     page,
@@ -83,3 +95,4 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: e instanceof Error ? e.message : "添加失败" }, { status: 400 })
   }
 }
+

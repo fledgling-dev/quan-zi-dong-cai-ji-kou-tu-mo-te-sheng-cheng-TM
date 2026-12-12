@@ -1,7 +1,7 @@
 const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('desktop', {
-  unlock: (key, remember) => ipcRenderer.invoke('ui:unlock', key, Boolean(remember)),
+  unlock: (username, password, remember) => ipcRenderer.invoke('ui:unlock', username, password, Boolean(remember)),
   autoUnlock: () => ipcRenderer.invoke('ui:auto-unlock'),
   licenseServer: () => ipcRenderer.invoke('ui:license-server'),
   setLicenseServer: (url) => ipcRenderer.invoke('ui:license-server-set', url),
@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('desktop', {
   loadExtension: () => ipcRenderer.invoke('ui:extension'),
   hostInfo: () => ipcRenderer.invoke('ui:host-info'),
   openLingtuPrint: () => ipcRenderer.invoke('ui:lingtu-print-open'),
+  openAccountAdmin: () => ipcRenderer.invoke('ui:account-admin-open'),
   hostOpen: () => ipcRenderer.invoke('ui:host-open'),
   hostAiKey: (key) => ipcRenderer.invoke('ui:host-ai-key', key),
   getCfg: () => ipcRenderer.invoke('ui:cfg-get'),

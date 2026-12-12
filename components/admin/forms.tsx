@@ -1,63 +1,53 @@
 "use client"
 
-import { useActionState } from "react"
+import { useActionState, useState } from "react"
 import { create, login, type FormState } from "@/app/admin/actions"
 
-const input = "w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
-const primary = "rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-60"
+const input = "w-full rounded-md border bg-background px-3 py-2"
+const button = "rounded-md bg-primary px-4 py-2 text-primary-foreground"
 
 export function LoginForm() {
   const [state, action, pending] = useActionState<FormState, FormData>(login, null)
-  return (
-    <form action={action} className="mx-auto flex w-full max-w-sm flex-col gap-3 rounded-xl border border-border bg-card p-6">
-      <h1 className="text-lg font-semibold">卡密管理后台</h1>
-      <label className="flex flex-col gap-1.5 text-sm">
-        管理密码
-        <input name="password" type="password" autoComplete="current-password" required className={input} />
-      </label>
-      <p className="text-xs text-muted-foreground">管理密码就是项目环境变量 ADMIN_PASSWORD 的值。</p>
-      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-      <button type="submit" disabled={pending} className={primary}>
-        {pending ? "登录中…" : "登录"}
-      </button>
-    </form>
-  )
+  return <form action={action} className="mx-auto w-full max-w-sm space-y-3 rounded-xl border p-6">
+    <h1 className="text-lg font-semibold">账号管理后台</h1>
+    <label>账号<input className={input} name="username" autoComplete="username" required /></label>
+    <label>密码<input className={input} name="password" type="password" autoComplete="current-password" required /></label>
+    {state?.error && <p role="alert">{state.error}</p>}
+    <button className={button} disabled={pending}>登录</button>
+  </form>
 }
 
 export function CreateForm() {
   const [state, action, pending] = useActionState<FormState, FormData>(create, null)
-  return (
-    <form action={action} className="flex flex-col gap-4 rounded-xl border border-border bg-card p-5">
-      <h2 className="font-medium">生成卡密</h2>
-      <div className="grid gap-3 sm:grid-cols-4">
-        <label className="flex flex-col gap-1.5 text-sm sm:col-span-2">
-          使用人 / 备注
-          <input name="note" required maxLength={60} className={input} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          可绑定设备数
-          <input name="maxDevices" type="number" min={1} max={20} defaultValue={1} className={input} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm">
-          有效天数（0 = 永久）
-          <input name="days" type="number" min={0} defaultValue={30} className={input} />
-        </label>
-        <label className="flex flex-col gap-1.5 text-sm sm:col-span-4">
-          自定义卡密（可选，留空自动生成）
-          <input name="code" maxLength={64} className={input} />
-        </label>
-      </div>
-      {state?.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-      {state?.created && (
-        <p className="rounded-md bg-secondary px-3 py-2 font-mono text-sm">
-          已生成：<span className="select-all font-semibold">{state.created}</span>
-        </p>
-      )}
-      <div>
-        <button type="submit" disabled={pending} className={primary}>
-          {pending ? "生成中…" : "生成"}
-        </button>
-      </div>
-    </form>
-  )
+  return <form action={action} className="space-y-3 rounded-lg border p-4">
+    <label>账号<input className={input} name="username" required maxLength={40} /></label>
+    <label>密码<input className={input} name="password" type="password" autoComplete="new-password" placeholder="至少 6 位，留空自动生成" minLength={6} maxLength={128} /></label>
+    <div className="flex gap-3">
+      <button className={button} name="operation" value="create" disabled={pending}>创建账号</button>
+    </div>
+    {state?.error && <p role="alert">{state.error}</p>}
+    {state?.created && <output className="block break-all">请保存新凭据　{state.created}</output>}
+  </form>
 }
+
+export function AccountRow({username}:{username:string}) {
+  const [state, action, pending] = useActionState<FormState, FormData>(create, null)
+  const [reset,setReset] = useState(false)
+  return <li className="space-y-2 p-3">
+    <form action={action} className="flex flex-wrap items-center gap-2">
+      <input type="hidden" name="username" value={username} />
+      <span className="mr-auto">{username}{username==="admin" ? "（管理员）" : ""}</span>
+      {reset && <>
+        <input name="password" type="password" autoComplete="new-password" minLength={6} maxLength={128}
+          placeholder="至少 6 位，留空自动生成" aria-label="新密码" className="w-40 rounded border px-2 py-1" />
+        <button name="operation" value="reset" disabled={pending}>确认重置</button>
+      </>}
+      <button type="button" onClick={()=>setReset(!reset)} disabled={pending} className="rounded border px-3 py-1">{reset?"取消":"重置密码"}</button>
+      {username!=="admin" && <button name="operation" value="delete" formNoValidate disabled={pending} className="rounded border px-3 py-1 text-red-600"
+        onClick={event=>{if(!window.confirm("确认删除账号 "+username+"？")) event.preventDefault()}}>删除账号</button>}
+    </form>
+    {state?.error && <p role="alert">{state.error}</p>}
+    {state?.created && <output className="block break-all">{state.created}</output>}
+  </li>
+}
+

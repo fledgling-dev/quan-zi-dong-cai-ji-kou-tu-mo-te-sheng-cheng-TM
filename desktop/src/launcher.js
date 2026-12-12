@@ -9,6 +9,7 @@ async function refreshHost() {
   const info = await window.desktop.hostInfo()
   if (!info || !info.bundled) return
   hostBar.hidden = false
+  document.getElementById('account-admin-open').hidden = !info.canManageAccounts
   const openBtn = document.getElementById('host-open')
   openBtn.disabled = Boolean(info.starting)
   openBtn.textContent = info.running ? '打开主机控制台' : info.starting ? '主机启动中…' : '启动并打开主机控制台'
@@ -38,6 +39,18 @@ document.getElementById('host-ai-save').addEventListener('click', async (e) => {
   aiKeyInput.value = ''
   btn.disabled = false
   refreshHost()
+})
+document.getElementById('account-admin-open').addEventListener('click', async event => {
+  const button = event.currentTarget
+  button.disabled = true
+  try {
+    const result = await window.desktop.openAccountAdmin()
+    if (!result.ok) hostState.textContent = result.message
+  } catch {
+    hostState.textContent = '账号管理窗口打开失败，请重试'
+  } finally {
+    button.disabled = false
+  }
 })
 
 refreshHost()

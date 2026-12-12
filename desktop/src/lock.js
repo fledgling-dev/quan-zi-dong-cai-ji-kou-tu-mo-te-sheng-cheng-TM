@@ -1,4 +1,5 @@
 const form = document.getElementById('form')
+const username = document.getElementById('username')
 const input = document.getElementById('key')
 const remember = document.getElementById('remember')
 const msg = document.getElementById('msg')
@@ -18,8 +19,16 @@ function show(cls, text, more) {
 
 async function auto() {
   submit.disabled = true
-  show('', '正在验证已保存的密钥…')
+  show('', '正在恢复登录…')
   const res = await window.desktop.autoUnlock()
+  if (res.local) {
+    server.hidden = true
+    if (res.remembered) {
+      username.value = res.remembered.username
+      input.value = res.remembered.password
+      remember.checked = true
+    }
+  }
   if (res.ok) return show('ok', '验证成功，正在启动…')
   submit.disabled = false
   show(res.none ? '' : 'err', res.none ? '' : res.message, res.offline ? res.detail : '')
@@ -30,7 +39,7 @@ form.addEventListener('submit', async (e) => {
   e.preventDefault()
   submit.disabled = true
   show('', '正在联网验证…')
-  const res = await window.desktop.unlock(input.value, remember.checked)
+  const res = await window.desktop.unlock(username.value, input.value, remember.checked)
   if (res.ok) return show('ok', '验证成功' + (res.holder ? '，欢迎 ' + res.holder : '') + '，正在启动…')
   if (res.offline) {
     submit.disabled = false

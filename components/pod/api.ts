@@ -3,6 +3,7 @@ import type { BlankModel, Device, Product, Settings } from "@/lib/db"
 import { garmentOf, modelColor, setCustomGarments, type CustomGarmentSpec } from "@/lib/garments"
 
 export type Overview = {
+  canClearLibrary?: boolean
   products: Product[]
   total: number
   page: number

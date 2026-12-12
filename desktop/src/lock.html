@@ -10,11 +10,13 @@
     <main class="lock-card">
       <div class="mark" aria-hidden="true">MT</div>
       <h1>MT采集器</h1>
-      <p class="dim">请输入管理员发给你的密钥（需联网验证）</p>
+      <p class="dim">使用管理员提供的账号和密码登录</p>
       <form id="form" autocomplete="off">
-        <label for="key" class="sr-only">密钥</label>
-        <input id="key" type="password" placeholder="输入密钥" autofocus required maxlength="64" />
-        <label class="remember"><input id="remember" type="checkbox" checked /> 在这台电脑上记住密钥</label>
+        <label for="username" class="sr-only">账号</label>
+        <input id="username" autocomplete="username" placeholder="输入账号" autofocus required maxlength="40" />
+        <label for="key" class="sr-only">密码</label>
+        <input id="key" type="password" placeholder="输入密码" autocomplete="current-password" required maxlength="128" />
+        <label class="remember"><input id="remember" type="checkbox" checked /> 在这台电脑上记住登录</label>
         <button type="submit" id="submit">进入</button>
       </form>
       <p id="msg" class="msg" role="alert" aria-live="polite"></p>

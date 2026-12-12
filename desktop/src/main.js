@@ -90,9 +90,9 @@ function machineId() {
 
 const REASONS = {
   invalid: '密钥不存在',
-  revoked: '该密钥已被停用',
-  expired: '该密钥已过期',
-  device_limit: '该密钥绑定的电脑数已满，请联系管理员解绑',
+  revoked: '账号已停用',
+  expired: '账号已过期',
+  device_limit: '账号绑定的电脑数已满，请联系管理员',
   bad_request: '请求无效',
 }
 
@@ -136,7 +136,7 @@ function describeFailure(err) {
 async function verifyOnline(key) {
   let last = { ok: false, offline: true, detail: '' }
   const tried = []
-  for (const server of serverList()) {
+  for (const server of (key.startsWith('acct_') ? serverList().slice(0, 1) : serverList())) {
     last = await verifyAt(server, key)
     if (!last.offline) return last
     tried.push(`${server.replace(/^https?:\/\//, '')} → ${last.detail}`)
@@ -144,19 +144,23 @@ async function verifyOnline(key) {
   return { ...last, detail: tried.join('\n') }
 }
 
-async function verifyAt(server, key) {
+async function verifyAt(server, key, credentials) {
   try {
-    const res = await fetchPreferVpn(server + '/api/license/verify', {
+    const url = new URL(server)
+    if ((credentials || key.startsWith('acct_')) && url.protocol !== 'https:' && !['localhost','127.0.0.1','[::1]'].includes(url.hostname)) {
+      return {ok:false, offline:true, detail:'账号服务器需要 HTTPS'}
+    }
+    const res = await fetchPreferVpn(server + (credentials ? '/api/account/login' : '/api/license/verify'), {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ key: String(key ?? '').trim(), machineId: machineId(), version: collector.version }),
+      body: JSON.stringify({ ...(credentials || {key:String(key ?? '').trim()}), machineId: machineId(), version: collector.version }),
     })
     const data = await res.json().catch(() => ({}))
     if (data.ok) {
       if (data.hostKey) hostKey = String(data.hostKey)
-      return { ok: true, holder: data.holder, expiresAt: data.expiresAt }
+      return { ok: true, token: data.token, holder: data.holder, expiresAt: data.expiresAt }
     }
-    if (res.status === 403 || res.status === 400) return { ok: false, reason: data.reason || 'invalid' }
+    if (res.status === 403 || res.status === 400 || res.status === 429) return { ok: false, reason: data.reason || 'invalid' }
     return { ok: false, offline: true, detail: `服务器返回 HTTP ${res.status}${data.error ? '：' + data.error : ''}` }
   } catch (err) {
     const direct = describeFailure(err)
@@ -200,15 +204,38 @@ function lockOut(message) {
   app.quit()
 }
 
+function localAccountsEnabled() {
+  return app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'local-accounts.enabled'))
+}
+
+const localSessionNonce = crypto.randomBytes(32).toString('hex')
+let localAdminSession = null
+let accountWindow = null
+
+function checkLocalAccount(username, password) {
+  if (typeof username !== 'string' || typeof password !== 'string' || password.length > 128) return false
+  const { DatabaseSync } = require('node:sqlite')
+  const db = new DatabaseSync(path.join(app.getPath('userData'), 'pod-data', 'local-accounts.db'), {readOnly:true})
+  try {
+    const account = db.prepare('SELECT password_hash,secret FROM accounts WHERE username=?').get(username.trim().toLowerCase())
+    const [salt,hash] = (account?.password_hash || ('0'.repeat(32)+':'+ '0'.repeat(128))).split(':')
+    const valid = Boolean(account) && crypto.timingSafeEqual(Buffer.from(hash,'hex'),crypto.scryptSync(password,salt,64))
+    if (valid && username.trim().toLowerCase() === 'admin') {
+      localAdminSession = crypto.createHmac('sha256', account.secret).update(localSessionNonce).digest('hex')
+    }
+    return valid
+  } finally { db.close() }
+}
+
 function startRecheck() {
   clearInterval(recheckTimer)
-  if (!LICENSE_REQUIRED) return
+  if (!LICENSE_REQUIRED || localAccountsEnabled()) return
   recheckTimer = setInterval(async () => {
     const r = await verifyOnline(activeKey)
     if (r.ok) {
       lastVerifiedAt = Date.now()
     } else if (!r.offline) {
-      lockOut(REASONS[r.reason] || '密钥验证失败')
+      lockOut((r.reason === 'invalid' ? '账号或密码错误' : r.reason === 'rate_limit' ? '登录太频繁，请稍后重试' : REASONS[r.reason]) || '账号登录失败')
     } else if (Date.now() - lastVerifiedAt > OFFLINE_GRACE_MS) {
       lockOut('长时间无法连接授权服务器，请检查网络后重新打开')
     }
@@ -572,6 +599,7 @@ async function startHostOnce() {
       ...withoutProxyEnv(process.env),
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
+      ...(localAccountsEnabled() ? { MT_LOCAL_ACCOUNTS: '1', MT_LOCAL_SESSION_NONCE: localSessionNonce } : {}),
       PORT: String(port),
       HOSTNAME: '0.0.0.0',
       POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
@@ -640,7 +668,7 @@ async function startHostOnce() {
   return null
 }
 
-function openHostConsole() {
+async function openHostConsole() {
   if (!localHost) return false
   if (hostWin) {
     hostWin.focus()
@@ -659,6 +687,18 @@ function openHostConsole() {
     }
     return { action: 'deny' }
   })
+  const adminCookie = {url:localHost.url + '/api/products', name:'mt_library_admin'}
+  try {
+    await hostWin.webContents.session.cookies.remove(adminCookie.url,adminCookie.name)
+    if(localAdminSession) {
+      await hostWin.webContents.session.cookies.set({...adminCookie,value:localAdminSession,path:'/api/products',httpOnly:true,sameSite:'strict'})
+    }
+  } catch (error) {
+    hostWin.close()
+    hostWin = null
+    hostError = '无法初始化主机权限：' + describeFailure(error)
+    return false
+  }
   hostWin.loadURL(localHost.url)
   hostWin.on('closed', () => (hostWin = null))
   return true
@@ -998,7 +1038,7 @@ function createLockWindow() {
     height: 460,
     resizable: false,
     maximizable: false,
-    title: 'MT采集器 v' + app.getVersion() + ' - 验证密钥',
+    title: 'MT采集器 v' + app.getVersion() + ' - 账号登录',
     backgroundColor: '#161616',
     autoHideMenuBar: true,
     webPreferences: uiPrefs(),
@@ -1307,32 +1347,68 @@ ipcMain.handle('host:open-print', async (event, id) => {
   if (error) throw new Error(error)
   return true
 })
-ipcMain.handle('ui:unlock', async (_e, key, remember) => {
+function rememberedLocalLogin() {
+  const saved = readJson(settingsFile()).localAccountLogin
+  if (!saved || !safeStorage.isEncryptionAvailable()) return null
+  try {
+    const value = JSON.parse(safeStorage.decryptString(Buffer.from(saved,'base64')))
+    return typeof value?.username === 'string' && typeof value.password === 'string' ? value : null
+  } catch { return null }
+}
+
+function rememberLocalLogin(username, password, remember) {
+  const settings = readJson(settingsFile())
+  if (remember && safeStorage.isEncryptionAvailable()) {
+    settings.localAccountLogin = safeStorage.encryptString(JSON.stringify({username,password})).toString('base64')
+  } else {
+    delete settings.localAccountLogin
+  }
+  fs.writeFileSync(settingsFile(),JSON.stringify(settings))
+}
+
+ipcMain.handle('ui:unlock', async (event, username, password, remember) => {
+  if (event.sender !== lockWin?.webContents) return {ok:false,message:'请在登录窗口操作'}
   if (unlocked) return { ok: true }
   if (verifying || attempts >= MAX_ATTEMPTS) return { ok: false, message: '请稍候', left: MAX_ATTEMPTS - attempts }
   verifying = true
   try {
-    const clean = String(key ?? '').trim()
-    const r = await verifyOnline(clean)
-    if (r.ok) {
-      rememberKey(remember ? clean : '')
-      enterApp(clean)
+    if (localAccountsEnabled()) {
+      try {
+        if (checkLocalAccount(username,password)) {
+          try { rememberLocalLogin(username,password,remember) } catch (error) { console.warn('Unable to save local login', error.code) }
+          enterApp(recalledKey())
+          return {ok:true,holder:username}
+        }
+      } catch {
+        return {ok:false,offline:true,message:'无法读取本机账号数据库'}
+      }
+      attempts++
+      const left = MAX_ATTEMPTS - attempts
+      if (left <= 0) setTimeout(() => app.quit(), 1500)
+      return {ok:false,left,message:'账号或密码错误'}
+    }
+    const r = await verifyAt(serverList()[0], '', {username, password})
+    if (r.ok && /^acct_[0-9a-f]{60}$/.test(r.token)) {
+      rememberKey(remember ? r.token : '')
+      enterApp(r.token)
       return { ok: true, holder: r.holder }
     }
     if (r.offline) return { ok: false, offline: true, message: '无法连接授权服务器，请检查网络后重试', detail: r.detail, left: MAX_ATTEMPTS - attempts }
     attempts++
     const left = MAX_ATTEMPTS - attempts
     if (left <= 0) setTimeout(() => app.quit(), 1500)
-    return { ok: false, message: REASONS[r.reason] || '密钥验证失败', left: Math.max(left, 0) }
+    return { ok: false, message: (r.reason === 'invalid' ? '账号或密码错误' : r.reason === 'rate_limit' ? '登录太频繁，请稍后重试' : REASONS[r.reason]) || '登录失败', left: Math.max(left, 0) }
   } finally {
     verifying = false
   }
 })
 
-ipcMain.handle('ui:auto-unlock', async () => {
+ipcMain.handle('ui:auto-unlock', async (event) => {
+  if (event.sender !== lockWin?.webContents) return {ok:false,none:true}
   if (unlocked) return { ok: true }
+  if (localAccountsEnabled()) return {ok:false,none:true,local:true,remembered:rememberedLocalLogin()}
   const key = recalledKey()
-  if (!key) return { ok: false, none: true }
+  if (!/^acct_[0-9a-f]{60}$/.test(key)) return { ok: false, none: true }
   const r = await verifyOnline(key)
   if (r.ok) {
     enterApp(key)
@@ -1343,7 +1419,7 @@ ipcMain.handle('ui:auto-unlock', async () => {
     ok: false,
     offline: r.offline,
     detail: r.detail,
-    message: r.offline ? '无法连接授权服务器，请检查网络' : REASONS[r.reason] || '已保存的密钥失效',
+    message: r.offline ? '无法连接授权服务器，请检查网络' : REASONS[r.reason] || '登录已失效',
   }
 })
 
@@ -1522,9 +1598,38 @@ ipcMain.handle('ui:open', (_e, url, autoAct) => {
 
 ipcMain.handle('ui:extension', () => unlocked && pickExtension())
 
+ipcMain.handle('ui:account-admin-open', async (event) => {
+  if (!unlocked || !localAdminSession || event.sender !== launcherWin?.webContents) return {ok:false, message:'需要管理员账号'}
+  if (accountWindow && !accountWindow.isDestroyed()) {
+    accountWindow.focus()
+    return {ok:true}
+  }
+  if (!localHost) await startHost()
+  if (!localHost) return {ok:false, message:hostError || '主机未启动'}
+  const url = localHost.url + '/admin'
+  const partition = 'local-account-admin-' + crypto.randomBytes(12).toString('hex')
+  const adminSession = session.fromPartition(partition)
+  try {
+    await adminSession.cookies.set({url, name:'pod_account_admin', value:localAdminSession, path:'/admin', httpOnly:true, sameSite:'strict'})
+    const win = new BrowserWindow({
+      width:920, height:740, title:'MT采集器 · 账号管理',
+      webPreferences:{partition, contextIsolation:true, nodeIntegration:false, sandbox:true},
+    })
+    accountWindow = win
+    win.webContents.setWindowOpenHandler(() => ({action:'deny'}))
+    win.webContents.on('will-navigate', (entry, nextUrl) => {if(nextUrl !== url) entry.preventDefault()})
+    win.on('closed', () => {accountWindow = null; void adminSession.clearStorageData().catch(() => {})})
+    await win.loadURL(url)
+    return {ok:true}
+  } catch (error) {
+    accountWindow?.close()
+    return {ok:false, message:describeFailure(error)}
+  }
+})
 ipcMain.handle('ui:host-info', () => {
   if (!unlocked) return null
   return {
+    canManageAccounts: Boolean(localAdminSession),
     bundled: hostBundled(),
     running: Boolean(localHost),
     url: localHost ? localHost.url : '',
@@ -1787,5 +1892,7 @@ app.on('before-quit', () => {
   flushValues()
   stopHost()
 })
+
+
 
 
