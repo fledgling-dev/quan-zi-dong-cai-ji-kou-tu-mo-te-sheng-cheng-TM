@@ -2,21 +2,23 @@
 // which electron-builder ships as resources/host inside the installer.
 import { spawnSync } from 'node:child_process'
 import { cpSync, existsSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..', '..')
 const out = join(here, '..', 'host')
+const requireFromRoot = createRequire(join(root, 'package.json'))
+const nextBin = requireFromRoot.resolve('next/dist/bin/next')
 
 // next/font/google downloads fonts at build time; fonts.gstatic.com occasionally answers 500, so retry the build.
 const attempts = 3
 let run
 for (let attempt = 1; attempt <= attempts; attempt++) {
-  run = spawnSync('npx', ['--yes', 'next', 'build'], {
+  run = spawnSync(process.execPath, [nextBin, 'build'], {
     cwd: root,
     stdio: 'inherit',
-    shell: true,
     env: { ...process.env, POD_STANDALONE: '1', NEXT_TELEMETRY_DISABLED: '1' },
   })
   if (run.status === 0) break
