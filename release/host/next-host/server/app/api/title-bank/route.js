@@ -1,0 +1,11 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/title-bank/route.js")
+R.c("server/chunks/[externals]__035eg3095ab9j._.js")
+R.c("server/chunks/lib_db_ts_1ttuckbd3em8v._.js")
+R.c("server/chunks/[root-of-the-server]__207qbqw93-dfd._.js")
+R.c("server/chunks/1v_8_next_1d32riaab-cit._.js")
+R.c("server/chunks/_0v2e95o8kbz9d._.js")
+R.c("server/chunks/[root-of-the-server]__0j1ndinp50uyn._.js")
+R.c("server/chunks/lib_1mrxfkb6kol11._.js")
+R.c("server/chunks/_next-internal_server_app_api_title-bank_route_actions_0f3_sp5ek8e2d.js")
+R.m(62770)
+module.exports=R.m(62770).exports

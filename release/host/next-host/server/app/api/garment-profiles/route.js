@@ -1,0 +1,10 @@
+var R=require("../../../chunks/[turbopack]_runtime.js")("server/app/api/garment-profiles/route.js")
+R.c("server/chunks/[root-of-the-server]__0_ar6qrguibnv._.js")
+R.c("server/chunks/lib_db_ts_1ttuckbd3em8v._.js")
+R.c("server/chunks/[root-of-the-server]__207qbqw93-dfd._.js")
+R.c("server/chunks/[root-of-the-server]__0j1ndinp50uyn._.js")
+R.c("server/chunks/_06bwq_norwtr4._.js")
+R.c("server/chunks/1v_8_next_1d32riaab-cit._.js")
+R.c("server/chunks/_next-internal_server_app_api_garment-profiles_route_actions_0akorp8f-kwfx.js")
+R.m(26765)
+module.exports=R.m(26765).exports

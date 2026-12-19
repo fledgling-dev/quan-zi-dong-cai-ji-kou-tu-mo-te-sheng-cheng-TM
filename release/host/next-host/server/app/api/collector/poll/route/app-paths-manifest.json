@@ -1,0 +1,3 @@
+{
+  "/api/collector/poll/route": "app/api/collector/poll/route.js"
+}

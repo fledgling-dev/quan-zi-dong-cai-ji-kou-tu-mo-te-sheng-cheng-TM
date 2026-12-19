@@ -1,3 +1,4 @@
+import { titleRequest } from './title-request.mjs'
 import { getSetting, setSetting } from './db'
 
 export function titleConfig() {
@@ -19,7 +20,7 @@ export async function compatibleTitle(system:string, message:string, image:Buffe
   const content: Array<Record<string,unknown>>=[{type:'text',text:side?message:message+'\n请只返回 JSON，字段为 design、title、titleZh、keywords（字符串数组）。'}]
   if(image) content.push({type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image.toString('base64')}})
   let response:Response
-  try { response=await fetch(c.baseUrl+'/chat/completions',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+c.key},body:JSON.stringify({model:c.model,messages:[{role:'system',content:system},{role:'user',content}],temperature:0.3}),signal:AbortSignal.timeout(90000)}) } catch {throw new Error('标题 AI 连接失败，请检查网络、接口地址和模型')}
+  response=await titleRequest(c.baseUrl+'/chat/completions',{method:'POST',headers:{'content-type':'application/json','authorization':'Bearer '+c.key},body:JSON.stringify({model:c.model,messages:[{role:'system',content:system},{role:'user',content}],temperature:0.3}),signal:AbortSignal.timeout(90000)})
   if(!response.ok) throw new Error(`标题 AI 返回 HTTP ${response.status}，请检查接口地址、密钥、模型和额度`)
   const data=await response.json() as {choices?:Array<{message?:{content?:string}}>} 
   const text=data.choices?.[0]?.message?.content; if(typeof text!=='string') throw new Error('标题 AI 返回内容为空')

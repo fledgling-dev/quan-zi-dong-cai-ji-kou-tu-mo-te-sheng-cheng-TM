@@ -1,0 +1,13 @@
+var R=require("../../../../../chunks/[turbopack]_runtime.js")("server/app/api/export/temu/publish/route.js")
+R.c("server/chunks/[root-of-the-server]__1molp3me67-ek._.js")
+R.c("server/chunks/[root-of-the-server]__207qbqw93-dfd._.js")
+R.c("server/chunks/lib_public-images_ts_0hfvyiv219cxs._.js")
+R.c("server/chunks/[root-of-the-server]__1vslyz2t_cwm6._.js")
+R.c("server/chunks/[root-of-the-server]__0j1ndinp50uyn._.js")
+R.c("server/chunks/[root-of-the-server]__20323i994uyrf._.js")
+R.c("server/chunks/_0wyyfnsosy225._.js")
+R.c("server/chunks/1v_8_next_1d32riaab-cit._.js")
+R.c("server/chunks/lib_db_ts_1ttuckbd3em8v._.js")
+R.c("server/chunks/_next-internal_server_app_api_export_temu_publish_route_actions_1xbwz391mjedj.js")
+R.m(59409)
+module.exports=R.m(59409).exports

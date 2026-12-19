@@ -341,8 +341,8 @@ const CUSTOM = {
       { class: 'field' },
       info,
       el('label', { class: 'check', for: id }, box, el('span', {}, '启动后和每 6 小时自动检查新版本')),
-      el('div', { class: 'row wrap' }, check, page),
-      el('p', { class: 'hint' }, '有新版时会弹窗提示，下载后关闭旧版再运行新版即可，密钥、设置、登录状态和去重库都会保留。'),
+      el('div', { class: 'row wrap' }, check),
+      el('p', { class: 'hint' }, '更新来自 MT 图库主机，仅下载变化文件。验签通过后，可选择立即重启或下次启动生效。'),
     )
   },
 

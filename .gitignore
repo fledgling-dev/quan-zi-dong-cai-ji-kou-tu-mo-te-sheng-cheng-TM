@@ -33,3 +33,25 @@ next-env.d.ts
 
 desktop/engine/
 desktop/engine-build/
+
+# Local services and private material
+node_modules/
+__pycache__/
+*.pyc
+*.db
+*.db-*
+*.sqlite*
+*.log
+*.exe
+*.7z
+*.zip
+*.key
+*.pfx
+*.pem
+!desktop/src/update-public.pem
+/gallery/图库/
+/gallery/*路径*.txt
+/gallery/private/
+/gallery/public/
+/data/
+.env*

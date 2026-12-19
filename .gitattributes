@@ -1,0 +1,6 @@
+* text=auto
+*.rsc -text
+*.meta -text
+*.xlsx -text
+*.mp3 -text
+release/** -text

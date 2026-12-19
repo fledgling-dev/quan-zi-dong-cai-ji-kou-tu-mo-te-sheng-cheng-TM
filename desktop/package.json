@@ -1,25 +1,26 @@
 {
   "name": "tm-collector",
   "productName": "MT采集器",
-  "version": "1.9.9",
+  "version": "1.9.21",
   "private": true,
   "description": "MT采集器 + POD 印花主机 Windows 桌面版（需密钥）",
-  "main": "src/main.js",
+  "main": "src/bootstrap.cjs",
   "scripts": {
     "build:script": "node scripts/build-script.mjs",
     "start": "npm run build:script && electron .",
     "dist": "npm run build:script && npm run build:host && npm run build:engine && npm run fetch:lingtu && npm run fetch:cloudflared && electron-builder --win --x64 --publish never",
     "fetch:lingtu": "node scripts/fetch-lingtu.mjs",
     "fetch:cloudflared": "node scripts/fetch-cloudflared.mjs",
-    "build:host": "node scripts/build-host.mjs",
-    "build:engine": "node scripts/build-engine.mjs"
+    "build:host": "npm run build:base && node scripts/apply-release.cjs",
+    "build:engine": "node scripts/build-engine.mjs",
+    "build:base": "node scripts/build-host.mjs"
   },
   "devDependencies": {
     "electron": "^45.0.0",
     "electron-builder": "^26.0.0"
   },
   "build": {
-    "appId": "com.tm.collector",
+    "appId": "xin.xbwlkj.mt.unified",
     "productName": "MT采集器",
     "directories": {
       "output": "dist"
@@ -31,19 +32,21 @@
     ],
     "win": {
       "target": [
-        "portable",
         "nsis"
-      ]
+      ],
+      "signAndEditExecutable": false
     },
     "portable": {
       "artifactName": "MT-Collector-${version}-portable.exe"
     },
     "nsis": {
-      "artifactName": "MT-Collector-${version}-setup.exe",
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
+      "shortcutName": "MT采集器（统一登录）",
+      "differentialPackage": false,
       "include": "build/installer.nsh",
-      "shortcutName": "MT采集器"
+      "artifactName": "MT-1.9.21-Setup.exe"
     },
     "extraResources": [
       {

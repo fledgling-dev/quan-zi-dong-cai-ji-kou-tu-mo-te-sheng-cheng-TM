@@ -141,31 +141,14 @@ export async function POST(req: Request) {
   }
   const missingTitle = listings.filter(l=>l.variants.length && (l.variantRequired ? !l.titleOverride?.trim() : !(l.product.new_title || l.product.original_title || '').trim()))
   if (missingTitle.length) return NextResponse.json({error:`${missingTitle.length} 个款式缺少对应标题；请为对应款式及颜色范围生成标题后再导出`}, {status:400})
-  const publishing = !manualPrefix && cloudConfigured()
-
-  // 预检：只告诉前端哪些图还没传图床，由前端分批上传并显示进度
-  if (body.plan) {
-    const rels = listings.flatMap((l) => l.variants.map((v) => v.rel))
-    return NextResponse.json({ pending: publishing ? pendingPublish(rels) : [] })
-  }
-
-  // 妙手/TEMU 需要从公网下载图片：没有手动填写地址前缀时，把图片传到卡密服务器的公网存储
-  let urlOf: ((rel: string) => string) | undefined
-  let uploadFailed = 0
-  if (publishing) {
-    const rels = listings.flatMap((l) => l.variants.map((v) => v.rel))
-    const { urls, failed } = await publishImages(rels, { compress: true })
-    uploadFailed = failed.size
-    // 表格里混进本机地址，妙手读不到、整张表等于作废：宁可不导出，让用户先把上传问题解决。
-    if (failed.size) {
-      const reason = [...failed.values()][0]
-      return NextResponse.json(
-        { error: `${failed.size} 张图片没能上传到图床，已取消导出（避免表格里出现本机链接）。原因：${reason}。请到「API 设置 → 图床配置」页点「测试上传」检查网络和令牌，处理好后重新导出` },
-        { status: 502 },
-      )
-    }
-    const base = options.prefix.replace(/\/+$/, "")
-    urlOf = (rel) => urls.get(rel) ?? `${base}/api/files/${rel.split("/").map(encodeURIComponent).join("/")}`
+  if (body.plan) return NextResponse.json({ pending: [] })
+  const uploadFailed = 0
+  let urlOf: (rel: string) => string
+  try {
+    const publish = process.getBuiltinModule('module').createRequire('D:/MT图床/publish.cjs')('D:/MT图床/publish.cjs')
+    urlOf = await publish(listings.flatMap(row => row.variants.map(v => v.rel)))
+  } catch (err) {
+    return NextResponse.json({error: '成品图发布失败，已取消导出，请检查 MT 图库和公网连接。' + (err instanceof Error ? err.message : '')}, {status:502})
   }
 
   const { zip, exported, listings: count } = await buildTemuPackage(listings, options, urlOf)

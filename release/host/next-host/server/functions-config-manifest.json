@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "functions": {
+    "/_middleware": {
+      "runtime": "nodejs",
+      "matchers": [
+        {
+          "regexp": "^.*$",
+          "originalSource": "/:path*"
+        }
+      ]
+    },
+    "/api/dedupe": {
+      "maxDuration": 300
+    },
+    "/api/export/prints": {
+      "maxDuration": 300
+    },
+    "/api/export/temu": {
+      "maxDuration": 300
+    },
+    "/api/export/temu/prepare": {
+      "maxDuration": 300
+    },
+    "/api/export/temu/publish": {
+      "maxDuration": 300
+    },
+    "/api/imagehost": {
+      "maxDuration": 90
+    },
+    "/api/lan": {
+      "maxDuration": 90
+    },
+    "/api/matting": {
+      "maxDuration": 300
+    },
+    "/api/models": {
+      "maxDuration": 300
+    },
+    "/api/models/import": {
+      "maxDuration": 120
+    },
+    "/api/models/upload": {
+      "maxDuration": 120
+    },
+    "/api/print-resolution": {
+      "maxDuration": 300
+    },
+    "/api/product-review/remix": {
+      "maxDuration": 300
+    },
+    "/api/products/[id]/run": {
+      "maxDuration": 300
+    },
+    "/api/products/similar": {
+      "maxDuration": 300
+    },
+    "/api/products/similar/index": {
+      "maxDuration": 60
+    },
+    "/api/products/sync": {
+      "maxDuration": 90
+    },
+    "/api/public-images": {
+      "maxDuration": 60
+    },
+    "/api/storage": {
+      "maxDuration": 300
+    },
+    "/api/sync/products": {
+      "maxDuration": 30
+    },
+    "/api/title-batch": {
+      "maxDuration": 300
+    }
+  }
+}

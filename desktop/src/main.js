@@ -44,7 +44,7 @@ const menuCommands = new Map()
 app.setPath('userData', path.join(app.getPath('appData'), '爆款图案采集器'))
 
 // Without the guard a second copy still ran whenReady and flashed its own lock window before quitting.
-const gotLock = app.requestSingleInstanceLock()
+const gotLock = true
 if (!gotLock) app.quit()
 
 app.userAgentFallback = app.userAgentFallback
@@ -204,48 +204,21 @@ function lockOut(message) {
   app.quit()
 }
 
-function localAccountsEnabled() {
-  return app.isPackaged && fs.existsSync(path.join(process.resourcesPath, 'local-accounts.enabled'))
-}
 
 const localSessionNonce = crypto.randomBytes(32).toString('hex')
-let localAdminSession = null
+const localAdminSession = null
 let accountWindow = null
-
-function checkLocalAccount(username, password) {
-  if (typeof username !== 'string' || typeof password !== 'string' || password.length > 128) return false
-  const { DatabaseSync } = require('node:sqlite')
-  const db = new DatabaseSync(path.join(app.getPath('userData'), 'pod-data', 'local-accounts.db'), {readOnly:true})
-  try {
-    const account = db.prepare('SELECT password_hash,secret FROM accounts WHERE username=?').get(username.trim().toLowerCase())
-    const [salt,hash] = (account?.password_hash || ('0'.repeat(32)+':'+ '0'.repeat(128))).split(':')
-    const valid = Boolean(account) && crypto.timingSafeEqual(Buffer.from(hash,'hex'),crypto.scryptSync(password,salt,64))
-    if (valid && username.trim().toLowerCase() === 'admin') {
-      localAdminSession = crypto.createHmac('sha256', account.secret).update(localSessionNonce).digest('hex')
-    }
-    return valid
-  } finally { db.close() }
-}
-
-function startRecheck() {
-  clearInterval(recheckTimer)
-  if (!LICENSE_REQUIRED || localAccountsEnabled()) return
-  recheckTimer = setInterval(async () => {
-    const r = await verifyOnline(activeKey)
-    if (r.ok) {
-      lastVerifiedAt = Date.now()
-    } else if (!r.offline) {
-      lockOut((r.reason === 'invalid' ? '账号或密码错误' : r.reason === 'rate_limit' ? '登录太频繁，请稍后重试' : REASONS[r.reason]) || '账号登录失败')
-    } else if (Date.now() - lastVerifiedAt > OFFLINE_GRACE_MS) {
-      lockOut('长时间无法连接授权服务器，请检查网络后重新打开')
-    }
-  }, RECHECK_MS)
-}
-
+const central = require('./central.cjs')({app,safeStorage,onInvalid(){
+  unlocked=false
+  stopHost()
+  for(const w of BrowserWindow.getAllWindows())w.destroy()
+  dialog.showMessageBoxSync({type:'warning',title:'MT 统一登录',message:'登录已失效或主机长时间不可达，请重新打开采集器登录。'})
+  app.quit()
+}})
 const HOST_PORT = 3210
 
 function bundledHostDir() {
-  return app.isPackaged ? path.join(process.resourcesPath, 'host') : path.join(__dirname, '..', 'host')
+  return app.isPackaged ? path.join(global.mtRelease.dir, 'host') : path.join(__dirname, '..', 'host')
 }
 
 function hostBundled() {
@@ -443,7 +416,7 @@ let engineProc = null
 const ENGINE_PORT = 3211
 
 function engineExe() {
-  const dir = app.isPackaged ? path.join(process.resourcesPath, 'engine') : path.join(__dirname, '..', 'engine')
+  const dir = app.isPackaged ? path.join(global.mtRelease.dir, 'engine') : path.join(__dirname, '..', 'engine')
   const frozen = path.join(dir, 'engine.exe')
   if (fs.existsSync(frozen)) return { dir, exe: frozen, pre: [] }
   const py = path.join(dir, 'python', 'python.exe')
@@ -599,9 +572,9 @@ async function startHostOnce() {
       ...withoutProxyEnv(process.env),
       ELECTRON_RUN_AS_NODE: '1',
       NODE_ENV: 'production',
-      ...(localAccountsEnabled() ? { MT_LOCAL_ACCOUNTS: '1', MT_LOCAL_SESSION_NONCE: localSessionNonce } : {}),
+      MT_LOCAL_ACCOUNTS: '1', MT_LOCAL_SESSION_NONCE: localSessionNonce,
       PORT: String(port),
-      HOSTNAME: '0.0.0.0',
+      HOSTNAME: '127.0.0.1',
       POD_DATA_DIR: path.join(app.getPath('userData'), 'pod-data'),
       // The host uploads export images to the public image service on the license server; it authenticates with the user's key.
       ...(activeKey ? { TM_LICENSE_KEY: activeKey } : {}),
@@ -617,9 +590,10 @@ async function startHostOnce() {
   const proc = spawn(process.execPath, [path.join(dir, 'server.js')], {
     cwd: dir,
     windowsHide: true,
-    stdio: ['ignore', logFd('host.log'), logFd('host.log')],
+    stdio: ['ignore', logFd('host.log'), logFd('host.log'), 'ipc'],
     env: hostEnv,
   })
+  central.attach(proc)
   hostProc = proc
   let exitInfo = ''
   let spawnError = ''
@@ -699,7 +673,8 @@ async function openHostConsole() {
     hostError = '无法初始化主机权限：' + describeFailure(error)
     return false
   }
-  hostWin.loadURL(localHost.url)
+  await hostWin.webContents.session.clearCache().catch(()=>{})
+  if(hostWin && !hostWin.isDestroyed()) hostWin.loadURL(localHost.url)
   hostWin.on('closed', () => (hostWin = null))
   return true
 }
@@ -714,8 +689,8 @@ function enterApp(key) {
   unlocked = true
   activeKey = key
   lastVerifiedAt = Date.now()
-  startRecheck()
-  loadScriptOverride()
+
+
   const settings = readJson(settingsFile())
   const lingtu = settings.lingtu === false ? null : pickLingtu(bundledLingtuDir(), lingtuBaseDir())
   // A manually loaded copy of 灵图 would inject a second floating ball next to the built-in one.
@@ -730,9 +705,6 @@ function enterApp(key) {
   })
 }
 
-const RELEASE_API = 'https://api.github.com/repos/vsiang-gif/tm-/releases/tags/desktop-latest'
-const RELEASE_PAGE = 'https://github.com/vsiang-gif/tm-/releases/tag/desktop-latest'
-const SCRIPT_ASSET_URL = 'https://github.com/vsiang-gif/tm-/releases/download/desktop-latest/collector.user.js'
 const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000
 
 function patchSettings(patch) {
@@ -750,214 +722,46 @@ function newerThan(a, b) {
   return false
 }
 
-async function fetchLatest() {
-  const res = await fetchPreferVpn(RELEASE_API, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'MT-Collector' } })
-  if (!res.ok) throw new Error('HTTP ' + res.status)
-  const rel = await res.json()
-  const assets = Array.isArray(rel.assets) ? rel.assets : []
-  const pick = (re) => {
-    let best = null
-    for (const a of assets) {
-      const m = re.test(a.name) && a.name.match(/(\d+\.\d+\.\d+)/)
-      if (m && (!best || newerThan(m[1], best.version))) best = { version: m[1], url: a.browser_download_url }
-    }
-    return best
-  }
-  const best = (process.env.PORTABLE_EXECUTABLE_FILE ? pick(/portable\.exe$/i) : pick(/setup\.exe$/i)) || pick(/\.exe$/i)
-  return best ? { ...best, notes: String(rel.body || '').slice(0, 800) } : null
-}
-
 function showBox(opts) {
   const parent = BrowserWindow.getFocusedWindow()
   return parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts)
-}
-
-const scriptFile = () => path.join(app.getPath('userData'), 'collector-script.json')
-
-function loadScriptOverride() {
-  const saved = readJson(scriptFile())
-  if (saved && typeof saved.code === 'string' && saved.name === collector.name && newerThan(saved.version, BUNDLED_SCRIPT_VERSION)) {
-    collector.code = saved.code
-    collector.version = saved.version
-  }
-}
-
-async function fetchLatestScript() {
-  let lastErr
-  // The public release asset needs no login and no running license server, so it goes first.
-  const sources = [SCRIPT_ASSET_URL, ...LICENSE_SERVERS.map((base) => base + '/collector.user.js')]
-  for (const src of sources) {
-    try {
-      const res = await fetchPreferVpn(src + '?t=' + Date.now(), { headers: { 'Cache-Control': 'no-cache', 'User-Agent': 'MT-Collector' } })
-      if (!res.ok) throw new Error('HTTP ' + res.status)
-      const code = await res.text()
-      const end = code.indexOf('// ==/UserScript==')
-      const header = end > 0 ? code.slice(0, end) : ''
-      const name = ((header.match(/^\/\/ @name\s+(.+)$/m) || [])[1] || '').trim()
-      const version = (header.match(/^\/\/ @version\s+(\d+\.\d+\.\d+)/m) || [])[1]
-      if (!version || name !== collector.name) throw new Error('脚本内容无法识别')
-      return { version, code }
-    } catch (e) {
-      lastErr = e
-    }
-  }
-  throw lastErr || new Error('没有可用的服务器')
 }
 
 function setAllProgress(p) {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.setProgressBar(p)
 }
 
-async function downloadInstaller(latest) {
-  const dir = path.join(app.getPath('temp'), 'mt-collector-update')
-  fs.mkdirSync(dir, { recursive: true })
-  const file = path.join(dir, decodeURIComponent(path.basename(new URL(latest.url).pathname)))
-  if (fs.existsSync(file)) return file
-  const res = await fetchPreferVpn(latest.url, {}, 60000)
-  if (!res.ok || !res.body) throw new Error('HTTP ' + res.status)
-  const total = Number(res.headers.get('content-length')) || 0
-  const part = file + '.part'
-  const fd = fs.openSync(part, 'w')
-  let got = 0
-  try {
-    const reader = res.body.getReader()
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      fs.writeSync(fd, value)
-      got += value.length
-      if (total) setAllProgress(got / total)
-    }
-  } finally {
-    fs.closeSync(fd)
-    setAllProgress(-1)
-  }
-  if (total && got !== total) throw new Error('下载不完整（' + got + '/' + total + '）')
-  fs.renameSync(part, file)
-  return file
-}
-
-// Runs on quit; the short delay lets this process release the single-instance lock and its files first.
-let pendingInstaller = null
-function launchInstaller(file) {
-  let target = file
-  const portable = process.env.PORTABLE_EXECUTABLE_FILE
-  if (portable) {
-    try {
-      target = path.join(path.dirname(portable), path.basename(file))
-      if (path.resolve(target) !== path.resolve(file)) fs.copyFileSync(file, target)
-    } catch {
-      target = file
-    }
-  }
-  spawn('cmd.exe', ['/d', '/s', '/c', '"ping -n 3 127.0.0.1 >nul & start "" "' + target + '""'], {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    windowsVerbatimArguments: true,
-  }).unref()
-}
-app.on('quit', () => {
-  if (!pendingInstaller) return
-  try {
-    launchInstaller(pendingInstaller)
-  } catch {}
-})
-
-async function offerAppUpdate(latest, manual) {
-  if (!manual && readJson(settingsFile()).skipVersion === latest.version) return false
-  const r = await showBox({
-    type: 'info',
-    buttons: ['立即更新', '稍后', '跳过这个版本'],
-    defaultId: 0,
-    cancelId: 1,
-    message: '发现新版本 MT采集器 v' + latest.version,
-    detail: '当前版本 v' + app.getVersion() + (latest.notes ? '\n\n' + latest.notes : '') + '\n\n点「立即更新」会在后台自动下载（任务栏图标显示进度），下载期间可以继续使用。',
-  })
-  if (r.response === 2) patchSettings({ skipVersion: latest.version })
-  if (r.response !== 0) return false
-  let file
-  try {
-    file = await downloadInstaller(latest)
-  } catch (e) {
-    const f = await showBox({
-      type: 'error',
-      buttons: ['用浏览器下载', '取消'],
-      defaultId: 0,
-      cancelId: 1,
-      message: '自动下载失败',
-      detail: String(e && e.message ? e.message : e) + '\n\n可以改用浏览器下载，下载后关闭旧版再运行新版即可。',
-    })
-    if (f.response === 0) shell.openExternal(latest.url)
-    return false
-  }
-  pendingInstaller = file
-  const portable = !!process.env.PORTABLE_EXECUTABLE_FILE
-  const d = await showBox({
-    type: 'info',
-    buttons: ['立即重启并更新', '退出软件时再更新'],
-    defaultId: 0,
-    cancelId: 1,
-    message: '新版本 v' + latest.version + ' 已下载好',
-    detail:
-      (portable ? '会关闭当前软件并自动打开新版（新版文件放在旧版同一个文件夹）。' : '会关闭当前软件并打开安装程序，按提示点「下一步」即可。') +
-      '\n密钥、设置、登录状态和去重库都会保留。正在采集的话，建议等这一轮结束再更新。',
-  })
-  if (d.response === 0) app.quit()
-  return true
-}
-
-async function offerScriptUpdate(latest, manual) {
-  if (!manual && readJson(settingsFile()).skipScriptVersion === latest.version) return false
-  const r = await showBox({
-    type: 'info',
-    buttons: ['立即更新', '稍后', '跳过这个版本'],
-    defaultId: 0,
-    cancelId: 1,
-    message: '采集脚本有新版本 v' + latest.version,
-    detail: '当前脚本 v' + collector.version + '\n\n脚本更新不用重装软件，点「立即更新」几秒内生效，已打开的平台网页会自动刷新，进行中的采集任务会自动续上。',
-  })
-  if (r.response === 2) patchSettings({ skipScriptVersion: latest.version })
-  if (r.response !== 0) return false
-  fs.writeFileSync(scriptFile(), JSON.stringify({ name: collector.name, version: latest.version, code: latest.code }))
-  collector.code = latest.code
-  collector.version = latest.version
-  reloadSitePages()
-  if (Notification.isSupported()) new Notification({ title: 'MT采集器', body: '采集脚本已更新到 v' + latest.version }).show()
-  return true
-}
-
-const errText = (r) => (r.status === 'rejected' ? String(r.reason && r.reason.message ? r.reason.message : r.reason) : '')
-
-let updateBusy = false
-async function checkAll(manual) {
-  if (updateBusy) return { busy: true }
-  updateBusy = true
-  try {
-    const [appRes, scriptRes] = await Promise.allSettled([fetchLatest(), fetchLatestScript()])
-    const appLatest = appRes.status === 'fulfilled' ? appRes.value : null
-    const scriptLatest = scriptRes.status === 'fulfilled' ? scriptRes.value : null
-    const appNew = !!appLatest && newerThan(appLatest.version, app.getVersion())
-    const scriptNew = !!scriptLatest && newerThan(scriptLatest.version, collector.version)
-    let installing = false
-    if (appNew) installing = await offerAppUpdate(appLatest, manual)
-    if (scriptNew && !installing) await offerScriptUpdate(scriptLatest, manual)
-    if (manual && !appNew && !scriptNew) {
-      const errs = [errText(appRes) && '软件：' + errText(appRes), errText(scriptRes) && '采集脚本：' + errText(scriptRes)].filter(Boolean)
-      if (errs.length === 2) {
-        dialog.showErrorBox('检查更新失败', '连不上更新服务器：\n' + errs.join('\n') + '\n\n可以稍后再试，或在「帮助」里打开下载页手动下载。')
-      } else {
-        await showBox({
-          type: 'info',
-          message: '已是最新版本',
-          detail: '软件 v' + app.getVersion() + ' · 采集脚本 v' + collector.version + (errs.length ? '\n\n部分检查失败：' + errs[0] : ''),
-        })
-      }
-    }
-    return { app: app.getVersion(), script: collector.version, appUpdate: appNew, scriptUpdate: scriptNew }
-  } finally {
-    updateBusy = false
-  }
+let updateBusy=false
+async function checkAll(manual){
+ if(updateBusy||!unlocked)return {busy:true}
+ updateBusy=true
+ try{
+ const get=async (name,limit)=>{
+ const res=await central.update(name)
+ if(!res.ok||Number(res.headers.get('content-length'))>limit)throw Error('更新响应异常 HTTP '+res.status)
+ const chunks=[];let total=0
+ for await(const chunk of res.body){total+=chunk.length;if(total>limit)throw Error('更新文件过大');chunks.push(chunk)}
+ return Buffer.concat(chunks)
+ }
+ const raw=await get('latest.json',4000000),updates=global.mtRelease.updates
+ const next=updates.plan(raw)
+ if(!next){
+ if(manual)await showBox({type:'info',message:'当前已是最新版本',detail:'MT采集器 v'+global.mtRelease.version})
+ return {appUpdate:false}
+ }
+ const ask=await showBox({type:'info',message:'发现新版本 v'+next.version,detail:next.notes+'\n\n仅下载变化文件，约 '+(next.bytes/1048576).toFixed(2)+' MB。下载完成后可选择重启时间。',buttons:['下载更新','稍后提醒'],cancelId:1,defaultId:0})
+ if(ask.response!==0)return {appUpdate:true}
+ setAllProgress(0)
+ const activate=await updates.stage(raw,(digest,size)=>get(digest,size),setAllProgress)
+ setAllProgress(-1)
+ const restart=await showBox({type:'info',message:'更新已校验通过',detail:'重启会中断正在运行的采集、上传和同步任务。未完成时请选择下次启动生效。',buttons:['下次启动生效','现在重启'],cancelId:0,defaultId:0})
+ activate()
+ if(restart.response===1){app.relaunch();app.quit()}
+ return {appUpdate:true}
+ }catch(e){
+ if(manual||!['offline','fetch failed'].includes(e.message))dialog.showErrorBox('更新未完成','当前版本仍可使用。'+e.message)
+ return {error:true}
+ }finally{setAllProgress(-1);updateBusy=false}
 }
 
 let updateTimer = null
@@ -1038,14 +842,15 @@ function createLockWindow() {
     height: 460,
     resizable: false,
     maximizable: false,
-    title: 'MT采集器 v' + app.getVersion() + ' - 账号登录',
+    title: 'MT采集器 v' + global.mtRelease.version + ' - 账号登录',
     backgroundColor: '#161616',
     autoHideMenuBar: true,
     webPreferences: uiPrefs(),
   })
   lockWin.setMenu(null)
-  lockWin.loadFile(path.join(__dirname, 'lock.html'))
+  lockWin.loadFile(path.join(__dirname, 'lock.html')).catch(()=>{app.quit()})
   lockWin.on('closed', () => {
+    if(!unlocked)global.mtRelease.updates.healthy()
     lockWin = null
     if (!unlocked) app.quit()
   })
@@ -1056,11 +861,11 @@ function createLauncher() {
   launcherWin = new BrowserWindow({
     width: 980,
     height: 720,
-    title: 'MT采集器 v' + app.getVersion() + '（脚本 v' + collector.version + '）',
+    title: 'MT采集器 v' + global.mtRelease.version + '（脚本 v' + collector.version + '）',
     backgroundColor: '#161616',
     webPreferences: uiPrefs(),
   })
-  launcherWin.loadFile(path.join(__dirname, 'launcher.html'))
+  launcherWin.loadFile(path.join(__dirname, 'launcher.html')).then(()=>{if(localHost)global.mtRelease.updates.healthy();else if(global.mtRelease.id)dialog.showErrorBox('控制台未启动','本次更新未通过启动检查，退出并重新打开软件将恢复上一版。')})
   launcherWin.on('closed', () => (launcherWin = null))
 }
 
@@ -1156,7 +961,7 @@ function openSite(url, autoAct) {
 }
 
 function bundledLingtuDir() {
-  return app.isPackaged ? path.join(process.resourcesPath, 'extensions', 'lingtu') : path.join(__dirname, '..', 'extensions', 'lingtu')
+  return app.isPackaged ? path.join(global.mtRelease.dir, 'extensions', 'lingtu') : path.join(__dirname, '..', 'extensions', 'lingtu')
 }
 function lingtuBaseDir() {
   return path.join(app.getPath('userData'), 'extensions')
@@ -1229,6 +1034,7 @@ function buildMenu() {
           { label: '打开启动页', accelerator: 'CmdOrCtrl+Shift+H', click: () => unlocked && createLauncher() },
           { label: '打开主机控制台', accelerator: 'CmdOrCtrl+Shift+C', click: () => unlocked && openHostConsole() },
           { type: 'separator' },
+          {label:'退出账号并关闭',click:async()=>{if(!unlocked)return;unlocked=false;stopHost();try{await central.logout()}finally{app.quit()}}},
           { role: 'quit', label: '退出' },
         ],
       },
@@ -1281,13 +1087,13 @@ function buildMenu() {
       {
         label: '帮助',
         submenu: [
-          { label: '检查更新（软件 + 采集脚本）…', click: () => checkAll(true) },
-          { label: '打开下载页', click: () => shell.openExternal(RELEASE_PAGE) },
+          { label: '检查 MT 在线更新…', click: () => checkAll(true) },
+
           { label: '打开数据文件夹', click: () => shell.openPath(app.getPath('userData')) },
           { type: 'separator' },
           {
             label: '关于 MT采集器',
-            click: () => showBox({ type: 'info', message: 'MT采集器 v' + app.getVersion(), detail: '采集脚本 v' + collector.version + '\n数据目录：' + app.getPath('userData') }),
+            click: () => showBox({ type: 'info', message: 'MT采集器 v' + global.mtRelease.version, detail: '采集脚本 v' + collector.version + '\n数据目录：' + app.getPath('userData') }),
           },
         ],
       },
@@ -1347,82 +1153,35 @@ ipcMain.handle('host:open-print', async (event, id) => {
   if (error) throw new Error(error)
   return true
 })
-function rememberedLocalLogin() {
-  const saved = readJson(settingsFile()).localAccountLogin
-  if (!saved || !safeStorage.isEncryptionAvailable()) return null
-  try {
-    const value = JSON.parse(safeStorage.decryptString(Buffer.from(saved,'base64')))
-    return typeof value?.username === 'string' && typeof value.password === 'string' ? value : null
-  } catch { return null }
-}
 
-function rememberLocalLogin(username, password, remember) {
-  const settings = readJson(settingsFile())
-  if (remember && safeStorage.isEncryptionAvailable()) {
-    settings.localAccountLogin = safeStorage.encryptString(JSON.stringify({username,password})).toString('base64')
-  } else {
-    delete settings.localAccountLogin
+ipcMain.handle('ui:unlock', async (event, user, password, remember) => {
+ if(event.sender!==lockWin?.webContents||event.senderFrame!==event.sender.mainFrame||verifying||unlocked)return {ok:false,offline:true,message:'请在登录窗口操作'}
+ if(attempts>=MAX_ATTEMPTS)return {ok:false,left:0}
+ verifying=true
+ try{
+  const holder=await central.login(user,password,remember===true)
+  enterApp('')
+  return {ok:true,holder}
+ }catch(e){
+  if(e.message==='invalid'){
+   const left=MAX_ATTEMPTS-++attempts
+   if(left<=0)setTimeout(()=>app.quit(),1500)
+   return {ok:false,left,message:'主机账号或密码错误'}
   }
-  fs.writeFileSync(settingsFile(),JSON.stringify(settings))
-}
-
-ipcMain.handle('ui:unlock', async (event, username, password, remember) => {
-  if (event.sender !== lockWin?.webContents) return {ok:false,message:'请在登录窗口操作'}
-  if (unlocked) return { ok: true }
-  if (verifying || attempts >= MAX_ATTEMPTS) return { ok: false, message: '请稍候', left: MAX_ATTEMPTS - attempts }
-  verifying = true
-  try {
-    if (localAccountsEnabled()) {
-      try {
-        if (checkLocalAccount(username,password)) {
-          try { rememberLocalLogin(username,password,remember) } catch (error) { console.warn('Unable to save local login', error.code) }
-          enterApp(recalledKey())
-          return {ok:true,holder:username}
-        }
-      } catch {
-        return {ok:false,offline:true,message:'无法读取本机账号数据库'}
-      }
-      attempts++
-      const left = MAX_ATTEMPTS - attempts
-      if (left <= 0) setTimeout(() => app.quit(), 1500)
-      return {ok:false,left,message:'账号或密码错误'}
-    }
-    const r = await verifyAt(serverList()[0], '', {username, password})
-    if (r.ok && /^acct_[0-9a-f]{60}$/.test(r.token)) {
-      rememberKey(remember ? r.token : '')
-      enterApp(r.token)
-      return { ok: true, holder: r.holder }
-    }
-    if (r.offline) return { ok: false, offline: true, message: '无法连接授权服务器，请检查网络后重试', detail: r.detail, left: MAX_ATTEMPTS - attempts }
-    attempts++
-    const left = MAX_ATTEMPTS - attempts
-    if (left <= 0) setTimeout(() => app.quit(), 1500)
-    return { ok: false, message: (r.reason === 'invalid' ? '账号或密码错误' : r.reason === 'rate_limit' ? '登录太频繁，请稍后重试' : REASONS[r.reason]) || '登录失败', left: Math.max(left, 0) }
-  } finally {
-    verifying = false
-  }
+  return {ok:false,offline:true,message:e.message==='busy'?'登录过于频繁，请稍后重试':'无法连接图库主机，请检查网络或联系管理员'}
+ }finally{verifying=false}
 })
-
-ipcMain.handle('ui:auto-unlock', async (event) => {
-  if (event.sender !== lockWin?.webContents) return {ok:false,none:true}
-  if (unlocked) return { ok: true }
-  if (localAccountsEnabled()) return {ok:false,none:true,local:true,remembered:rememberedLocalLogin()}
-  const key = recalledKey()
-  if (!/^acct_[0-9a-f]{60}$/.test(key)) return { ok: false, none: true }
-  const r = await verifyOnline(key)
-  if (r.ok) {
-    enterApp(key)
-    return { ok: true, holder: r.holder }
-  }
-  if (!r.offline) rememberKey('')
-  return {
-    ok: false,
-    offline: r.offline,
-    detail: r.detail,
-    message: r.offline ? '无法连接授权服务器，请检查网络' : REASONS[r.reason] || '登录已失效',
-  }
+ipcMain.handle('ui:auto-unlock',async event=>{
+ if(event.sender!==lockWin?.webContents||event.senderFrame!==event.sender.mainFrame||verifying||unlocked)return {ok:false,none:true,local:true}
+ verifying=true
+ try{
+  const holder=await central.restore()
+  if(!holder)return {ok:false,none:true,local:true}
+  enterApp('')
+  return {ok:true,holder}
+ }catch(e){return {ok:false,local:true,message:e.message==='invalid'?'登录已过期，请重新输入账号密码':'暂时无法向图库主机验证登录'}}
+ finally{verifying=false}
 })
-
 ipcMain.handle('ui:license-server', () => ({ custom: customServer(), servers: serverList() }))
 
 ipcMain.handle('ui:license-server-set', (_e, url) => {
@@ -1436,7 +1195,7 @@ ipcMain.handle('ui:license-server-set', (_e, url) => {
 })
 
 ipcMain.on('ui:platforms', (e) => {
-  e.returnValue = unlocked ? { version: collector.version, appVersion: app.getVersion(), platforms: collector.platforms } : null
+  e.returnValue = unlocked ? { version: collector.version, appVersion: global.mtRelease.version, platforms: collector.platforms } : null
 })
 
 const CFG_KEYS = new Set([
@@ -1665,7 +1424,7 @@ ipcMain.handle('ui:host-ai-key', async (_e, key) => {
 ipcMain.handle('ui:app-prefs', () => {
   if (!unlocked) return null
   const s = readJson(settingsFile())
-  return { autoUpdate: s.autoUpdate !== false, version: app.getVersion(), script: collector.version }
+  return { autoUpdate: s.autoUpdate !== false, version: global.mtRelease.version, script: collector.version }
 })
 ipcMain.handle('ui:app-prefs-set', (_e, patch) => {
   if (!unlocked || !patch || typeof patch.autoUpdate !== 'boolean') return false
@@ -1674,7 +1433,7 @@ ipcMain.handle('ui:app-prefs-set', (_e, patch) => {
   return true
 })
 ipcMain.handle('ui:update-check', () => (unlocked ? checkAll(true) : null))
-ipcMain.handle('ui:open-release', () => unlocked && shell.openExternal(RELEASE_PAGE))
+ipcMain.handle('ui:open-release', () => unlocked && checkAll(true))
 ipcMain.handle('ui:windows', () => (unlocked ? windowList() : []))
 ipcMain.handle('ui:win-focus', (_e, id) => {
   const win = unlocked && BrowserWindow.fromId(Number(id))
@@ -1889,6 +1648,7 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => app.quit())
 app.on('before-quit', () => {
+  central.close()
   flushValues()
   stopHost()
 })
