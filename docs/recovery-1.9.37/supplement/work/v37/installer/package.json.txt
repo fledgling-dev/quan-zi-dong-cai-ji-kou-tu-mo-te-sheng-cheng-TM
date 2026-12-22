@@ -1,0 +1,26 @@
+{
+  "name": "mt-unified-client",
+  "productName": "MT采集器",
+  "version": "1.9.37",
+  "description": "MT采集器 统一登录客户端",
+  "main": "src/main.js",
+  "build": {
+    "appId": "xin.xbwlkj.mt.unified",
+    "electronVersion": "45.0.0",
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "MT采集器（统一登录）",
+      "differentialPackage": false,
+      "include": "build/installer.nsh",
+      "artifactName": "MT-1.9.37-Setup.exe"
+    }
+  }
+}

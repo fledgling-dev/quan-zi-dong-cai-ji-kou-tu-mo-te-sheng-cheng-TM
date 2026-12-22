@@ -1,0 +1,8 @@
+{
+  "name": "mt-gallery",
+  "private": true,
+  "version": "1.9.36",
+  "dependencies": {
+    "sharp": "0.35.5"
+  }
+}

@@ -1,0 +1,17 @@
+const fs=require('fs'),p=require('path'),assert=require('assert/strict')
+const root=p.resolve('full/resources/host'),sharp=require(root+'/node_modules/sharp'),t=require(root+'/mt-title-priority.cjs')
+const src=fs.readFileSync('reference/mt-contrast.js','utf8').trim()
+const chunks=fs.readdirSync(root+'/next-host/server/chunks').filter(n=>/lib_(pipeline|compose)/.test(n)).map(n=>fs.readFileSync(root+'/next-host/server/chunks/'+n,'utf8'))
+assert(chunks.some(s=>s.includes(src)))
+const contrast=new Function('f',src+';return b')({f:sharp})
+;(async()=>{
+ for(const [n,want] of [[0,'white'],[255,'black']]){
+ const b=await sharp({create:{width:64,height:64,channels:4,background:{r:n,g:n,b:n,alpha:1}}}).png().toBuffer()
+ assert.equal(await contrast(b),want)
+ }
+ const o={attributes:{category:'短袖T恤',neckline:'圆领',sleeve:'短袖'}}
+ assert(t.prompt('英文',o).length>20)
+ const blocked={design:'[BLOCK] blocked',title:'A',titleZh:'B'}
+ assert.deepEqual(t.finish(blocked,'英文',o,v=>v),blocked)
+ console.log('contrast, title prompt and review guard verified')
+})()

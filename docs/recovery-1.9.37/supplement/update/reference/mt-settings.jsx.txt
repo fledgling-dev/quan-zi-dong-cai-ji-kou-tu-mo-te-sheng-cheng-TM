@@ -1,0 +1,115 @@
+function mtSettings({section,onChange}){
+ const [cfg,C]=React.useState({}),[lists,L]=React.useState({}),[changes,D]=React.useState({}),[msg,M]=React.useState(''),[busy,B]=React.useState(false)
+ const [modal,O]=React.useState(null),[form,F]=React.useState({}),[notes,N]=React.useState(''),[profiles,P]=React.useState([]),[prompt,T]=React.useState('')
+ const versions=React.useRef({}),lock=React.useRef(false)
+ const tabs={models:'功能分配',connections:'接口管理',ledger:'费用记录'}
+ const labels={vision:'中转站 · 视觉识别与标题',image:'中转站 · 生图',compatible:'OpenAI 兼容视觉与标题偏好',cloud:'千问、豆包与火山引擎',engine:'Gemini 与本机引擎',hosting:'图床与上传测试',prompts:'提示词'}
+ const prompts={title:'title',repair:'print-repair',blank:'model-blank',remix:'print-remix',tryon:'model-tryon',matte:'print-extract'}
+ const routes={projects:'/api/ai/projects',vision:'/api/ai/relay',image:'/api/ai/image-relay',compatible:'/api/title-config',cloud:'/api/ai/providers',engine:'/api/matting/config'}
+ const tab=tabs[section]?section:section==='hosting'?'connections':'models'
+ const field=k=>k==='vision'?'visionModel':'model'
+ async function request(url,data,method='POST'){
+  const res=await fetch(url,{cache:'no-store',...(data?{method,body:JSON.stringify(data),headers:{'Content-Type':'application/json'}}:{})})
+  const j=await res.json();if(!res.ok)throw Error(j.error||'操作失败');return j
+ }
+ const action=(kind,op,data={})=>request(routes.vision+'?directory=1',{kind,op,...data})
+ async function refresh(k,data={},test=false){
+  const id=versions.current[k]=(versions.current[k]||0)+1
+  const update=v=>{if(versions.current[k]===id)L(prev=>({...prev,[k]:v}))}
+  update({models:lists[k]?.models,testing:test,note:test?'正在测试连接…':'读取中…'})
+  try{const {models,message,ok}=await action(k,test?'test':'models',data)
+   if(!Array.isArray(models))throw Error('请重启采集器以加载新版接口')
+   if(test){if(!message)throw Error('请重启采集器后再测试');update({models,result:(ok?'✓ ':'⚠ ')+message+' · '+new Date().toLocaleTimeString(),ok});return}
+   update({models,note:models.length?'已获取 '+models.length+' 个模型':'列表为空，可手动填写'})
+  }catch(e){update({models:lists[k]?.models,result:'⚠ '+(test?'测试失败 · ':'')+e.message,ok:false})}
+ }
+ function feedback(k,m){
+  const l=lists[k]||{},missing=m&&l.models?.length&&!l.models.includes(m)
+  return <span role="status" aria-live="polite" style={{display:'block',fontSize:13,color:l.result?(l.ok?'#137453':'#b34020'):missing?'#b34020':'inherit'}}>{l.result||l.testing&&l.note||missing&&'当前分组未列出此模型，请重新选择'||l.note}</span>
+ }
+ function testBtn(k,data={}){
+  return <button type="button" disabled={busy||lists[k]?.testing} onClick={()=>refresh(k,data,true)}>{lists[k]?.testing?'测试中…':'测试连接'}</button>
+ }
+ async function load(k,auto=false){
+  const v=await request(routes[k]);C(prev=>({...prev,[k]:v}))
+  if(auto&&v.hasKey&&v.baseUrl)void refresh(k)
+  return v
+ }
+ React.useEffect(()=>{for(const k of Object.keys(routes))load(k,['vision','image','compatible'].includes(k)).catch(()=>M('部分设置读取失败，请重新打开 API 设置'))},[])
+ React.useEffect(()=>{if(section==='hosting'||section==='prompts')O(section);if(section==='ledger')load('cloud').catch(()=>{})},[section])
+ const relay=modal==='vision'||modal==='image'||modal==='compatible'
+ const values={...cfg.projects,...changes.projects}
+ async function run(fn,set=M){
+  if(lock.current)return;lock.current=true;B(true);set('')
+  try{await fn()}catch(e){set(e.message||'操作失败')}finally{lock.current=false;B(false)}
+ }
+ function open(k,id){
+  N('');P([]);T(id||'');F({...cfg[k],key:''});O(k)
+  if(['image','vision'].includes(k))action(k,'list').then(x=>P(x.profiles||[])).catch(e=>N(e.message))
+ }
+ function close(){
+  if(busy)return
+  if(relay){if(cfg[modal]?.hasKey)refresh(modal);F({})}
+  if(routes[modal]&&!relay)load(modal,modal==='compatible').catch(()=>{})
+  O(null);if(section!==tab)onChange(tab)
+ }
+ const save=()=>run(async()=>{
+  for(const k of ['vision','image','compatible'])if(changes[k]){
+   await action(k,'model',{baseUrl:cfg[k].baseUrl,previous:cfg[k][field(k)],model:changes[k]})
+   C(x=>({...x,[k]:{...x[k],[field(k)]:changes[k]}}));D(x=>({...x,[k]:undefined}))
+  }
+  if(changes.projects){
+   const projects=await request(routes.projects,values,'PUT')
+   C(x=>({...x,projects}));D({});for(const url of [routes.projects,routes.engine,'/api/imagehost'])void mutate(url)
+  }
+  M('已保存，下次调用生效')
+ })
+ const dirty=Object.values(changes).some(Boolean)
+ function picker(k,id){
+  const cur=changes[k]||cfg[k]?.[field(k)]||''
+  const models=lists[k]?.models||[]
+  return cfg[k]?.hasKey?<select aria-label={projects[id][0]+'模型'} disabled={busy} value={cur} onChange={e=>e.target.value==='__edit'?open(k):D({...changes,[k]:e.target.value})}>
+   {[...new Set([cur,...models])].map(m=><option key={m} value={m}>{m&&models.length&&!models.includes(m)?m+'（未列出）':m||'未选择'}</option>)}<option value="__edit">手动配置…</option></select>:<button onClick={()=>open(k)}>配置接口 →</button>
+ }
+ function row(id){
+  const [label,opts]=projects[id],v=values[id],vision=['side','title'].includes(id)
+  const k=id==='hosting'?'hosting':v==='relay'?(vision?'vision':'image'):v==='compatible'?'compatible':['seedream','qwen','volc'].includes(v)?'cloud':'engine'
+  const native=v==='local'||v==='front'
+  const status=native?'本机':k==='hosting'?'按配置':k==='engine'?(cfg.engine?.hasGoogleKey?'已配置':'待配置'):k==='cloud'?(cfg.cloud?.keys?.[v==='qwen'?'qwen':v==='volc'?'volcAk':'ark']?.set?'已配置':'待配置'):cfg[k]?.hasKey?'已配置':'待配置'
+  return <tr key={id}><th>{label}</th><td><select disabled={busy} aria-label={label+'使用接口'} value={v} onChange={e=>{D({...changes,projects:{...values,[id]:e.target.value}});M('')}}>{Object.entries(opts).map(([val,name])=><option key={val} value={val}>{name}</option>)}</select></td>
+  <td>{v==='relay'||v==='compatible'?picker(k,id):native||id==='hosting'?'—':<button onClick={()=>open(k)}>{k==='cloud'&&!vision&&v!=='volc'?cfg.cloud?.[v+'Model']||'默认模型':'接口默认'} ↗</button>}</td>
+  <td><small style={{color:status==='待配置'?'#a45a12':'#527264'}}>{status}</small></td>
+  <td>{prompts[id]&&!native?<button onClick={()=>open('prompts',prompts[id])}>提示词</button>:v==='front'?'—':<button onClick={()=>open(k)}>设置</button>}</td></tr>
+ }
+ const modelField=field(modal)
+ const update=(key,value)=>{F({...form,[key]:value});N('');if(key===modelField){versions.current[modal]=(versions.current[modal]||0)+1;L(x=>({...x,[modal]:{models:x[modal]?.models}}))}if(['baseUrl','key'].includes(key)){versions.current[modal]=(versions.current[modal]||0)+1;L(x=>({...x,[modal]:{}}))}}
+ const restore=async()=>{const x=await load(modal,true);F({...x,key:''});D(x=>({...x,[modal]:undefined}))}
+ const panel=()=> <div className="mt-form">
+  {modal!=='compatible'&&<label>服务名称<input value={form.name||''} onChange={e=>update('name',e.target.value)}/></label>}
+  <label>API 基础地址<input placeholder="https://xxapi.ai/v1" value={form.baseUrl||''} onChange={e=>update('baseUrl',e.target.value)}/></label>
+  <label>API Key<input type="password" autoComplete="new-password" placeholder={form.hasKey?'已保存，留空不修改':'填写密钥'} value={form.key||''} onChange={e=>update('key',e.target.value)}/></label>
+  <div className="mt-line"><button onClick={()=>refresh(modal,{baseUrl:form.baseUrl,key:form.key})}>获取模型列表</button>{testBtn(modal,{baseUrl:form.baseUrl,key:form.key,model:form[modelField]||''})}{feedback(modal,form[modelField])}</div>
+  <label>使用模型{lists[modal]?.models?.length>0&&<select value={form[modelField]||''} onChange={e=>update(modelField,e.target.value)}><option value="">从列表选择</option>{[...new Set([form[modelField],...lists[modal].models])].filter(Boolean).map(m=><option key={m}>{m}</option>)}</select>}
+  <input placeholder="也可手动填写模型名称" value={form[modelField]||''} onChange={e=>update(modelField,e.target.value)}/></label>
+  <small>获取列表仅验证读取权限，模型能否看图或生图以实际调用为准。</small>
+  {modal==='compatible'?<><label>商品属性<textarea value={form.attributes||''} onChange={e=>update('attributes',e.target.value)}/></label><label>标题关键词<textarea value={form.keywords||''} onChange={e=>update('keywords',e.target.value)}/></label></>:<details><summary>管理多个中转站</summary><p>先收藏已保存的配置，再填写另一套地址和密钥。收藏包含本机密钥。</p>
+  <button disabled={busy} onClick={()=>run(async()=>{P((await action(modal,'archive')).profiles);N('已收藏当前生效配置')},N)}>收藏当前生效配置</button>
+  {profiles.map(p=><div className="mt-line" key={p.id}>{p.name} · {p.model}<button onClick={()=>run(async()=>{if(confirm('立即启用此配置并替换当前接口？')){await action(modal,'use',{id:p.id});await restore();N('已启用')}},N)}>启用</button><button onClick={()=>run(async()=>{if(confirm('移除收藏？不会删除生效配置。'))P((await action(modal,'remove',{id:p.id})).profiles)},N)}>移除</button></div>)}</details>}
+  <button className="mt-dark" disabled={busy||!cfg[modal]} onClick={()=>run(async()=>{await request(routes[modal],modal==='compatible'?{baseUrl:form.baseUrl,model:form.model,key:form.key,attributes:form.attributes,keywords:form.keywords}:form);await restore();N('接口已保存')},N)}>保存接口</button>
+ </div>
+ return <section className="mt-settings">
+ <style>{mtCSS}</style>
+ <nav className="mt-line" aria-label="API 设置分组">{Object.entries(tabs).map(([k,title])=><button key={k} aria-current={tab===k?'page':undefined} className={tab===k?'mt-dark':''} onClick={()=>onChange(k)}>{title}</button>)}</nav>
+ {tab==='models'&&<div className="mt-card"><div className="mt-line"><strong>功能分配</strong><span style={{flex:1}}/><button disabled={busy} onClick={()=>{for(const k of ['vision','image','compatible'])if(cfg[k]?.hasKey)refresh(k)}}>刷新模型</button><button onClick={()=>{D({});M('')}} disabled={!dirty||busy}>撤销</button><button className="mt-dark" disabled={!dirty||busy} onClick={save}>{busy?'保存中…':'保存配置'}</button></div>
+ <div style={{overflowX:'auto'}}><table><thead><tr>{['功能','使用接口','使用模型','状态','操作'].map(t=><th key={t}>{t}</th>)}</tr></thead><tbody>{cfg.projects&&projectIds.map(row)}</tbody></table></div>
+ <div className="mt-line"><small>中转站共用设置：标题与正反面识别共用视觉模型，其他 AI 制图项目共用生图模型。</small><button onClick={()=>open('prompts')}>全部提示词</button></div>
+ <small>视觉 · {lists.vision?.note||'未配置'}　 生图 · {lists.image?.note||'未配置'}</small></div>}
+ {tab==='connections'&&<div className="mt-card"><small style={{paddingTop:14}}>视觉测试会发送一张小色块图，可能产生少量费用。生图测试只核对模型列表。</small>{Object.keys(labels).filter(k=>k!=='prompts').map(k=><div key={k} className="mt-line mt-item"><strong>{labels[k]}</strong><small style={{flex:1}}>{cfg[k]?.[field(k)]||''} {k==='compatible'&&cfg.projects&&!['title','side'].some(id=>cfg.projects[id]==='compatible')?'（旧配置，当前未启用）':''}{feedback(k,cfg[k]?.[field(k)])}</small>{['image','vision','compatible'].includes(k)&&cfg[k]?.hasKey&&testBtn(k)}<button onClick={()=>open(k)}>配置</button></div>)}</div>}
+ {tab==='ledger'&&<><MtReport/><AiProvidersPanel ledgerOnly/></>}
+ <div role="status">{dirty?'有未保存的更改　':''}{msg}</div>
+ {modal&&<dialog ref={d=>{if(d&&!d.open)d.showModal()}} onCancel={e=>{e.preventDefault();close()}}><div className="mt-line"><strong style={{flex:1}}>{labels[modal]}</strong><button disabled={busy} onClick={close}>关闭</button></div>
+ {relay?panel():modal==='engine'?<EngineSettings/>:modal==='cloud'?<AiProvidersPanel/>:modal==='hosting'?<ImageHostPanel/>:<PromptSettingsPanel initial={prompt}/>}
+ <p role="status">{notes}</p></dialog>}
+ </section>
+}
+

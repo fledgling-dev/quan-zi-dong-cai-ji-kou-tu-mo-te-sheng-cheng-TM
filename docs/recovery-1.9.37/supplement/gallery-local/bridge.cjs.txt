@@ -1,0 +1,173 @@
+const fs=require('node:fs'),p=require('node:path'),crypto=require('node:crypto')
+const base='https://img.xbwlkj.xin'
+const digest=b=>crypto.createHash('sha256').update(b).digest('hex')
+function bridge(getDb,host){
+ const local=host?require('./catalog.cjs'):null
+ const index=host?new (require('node:sqlite').DatabaseSync)(p.join(__dirname,'图库索引.db'),{readOnly:true}):null
+ const data=process.env.POD_DATA_DIR||p.join(process.env.APPDATA,'爆款图案采集器','pod-data')
+ function d(){
+ const db=getDb()
+ db.exec('CREATE TABLE IF NOT EXISTS mt_gallery_state(k TEXT PRIMARY KEY,rev INTEGER NOT NULL)')
+ return db
+ }
+ const rev=()=>d().prepare("SELECT rev FROM mt_gallery_state WHERE k='cursor'").get()?.rev||0
+ async function page(since,limit,upload){
+ if(local&&upload?.selection)return local.selectNumbers(upload.selection);if(local)return local.page(since,limit)
+ if(!process.send||!process.connected)throw Error('请从 MT 统一登录客户端启动')
+ return new Promise((resolve,reject)=>{
+   const id=crypto.randomInt(1,2**46)
+   function finish(error,data){clearTimeout(timer);process.off('message',receive);if(error)reject(new Error(error));else resolve(data)}
+   function receive(m){if(m?.type==='mt-result'&&m.id===id)finish(m.error,m.data)}
+   const timer=setTimeout(()=>finish('主机连接超时'),120000)
+   process.on('message',receive)
+   process.send({type:'mt-catalog',id,since,limit,upload},err=>{if(err)finish('请重新登录 MT')})
+ })
+ }
+ let mappedOnce=false;async function status(){
+ const db=d(),counts=db.prepare("SELECT count(*) localTotal,count(CASE WHEN cut_status='done' AND print_image IS NOT NULL THEN 1 END) localReady FROM products WHERE trashed_at IS NULL").get()
+ try{const info=await page(0,0);let mapped=0
+ if(!mappedOnce){
+ const keys=db.prepare('select image_hash k from products where gallery_first_at is null and image_hash is not null and trashed_at is null').all().map(v=>v.k)
+ const mark=db.prepare('update products set gallery_no=?,gallery_first_at=? where image_hash=? and gallery_first_at is null')
+ for(let i=0;i<keys.length;i+=1000){
+ const {pairs}=await page(0,0,{selection:{keys:keys.slice(i,i+1000)}})
+ for(const v of pairs)mapped+=mark.run(v.num,v.first_at??null,v.ident).changes
+ }
+ mappedOnce=true
+ }
+ return {mapped,...counts,configured:true,remoteTotal:info.total,remoteError:null,behind:!host&&info.maxRev>rev()}}
+ catch(e){return {...counts,configured:false,remoteTotal:null,remoteError:e.message}}
+ }
+const ready="trashed_at IS NULL AND cut_status='done' AND print_image IS NOT NULL"
+async function batch(d,after=0,ids,blanksWanted){
+ const rows=d.prepare('SELECT * FROM products WHERE '+ready+' AND id>? AND id IN (SELECT value FROM json_each(?)) ORDER BY id LIMIT 5').all(after,JSON.stringify(ids))
+ 
+ let pushed=0,failed=0,error=null
+ if(blanksWanted){
+ const blanks=d.prepare("SELECT image FROM blank_models WHERE image LIKE 'blank/%'").all()
+ if(blanks.length)await publish(blanks.map(x=>x.image),true)
+ }
+ for(const v of rows)try{
+ const variants=JSON.parse(v.model_images||'{}')||{}
+ const rels=[v.original_image,v.print_image,v.model_image,...Object.values(variants)].filter(Boolean)
+ const url=await publish(rels,true)
+ const images={original:v.original_image&&url(v.original_image),print:url(v.print_image),model:v.model_image&&url(v.model_image),variants:Object.fromEntries(Object.entries(variants).filter(([k,r])=>r).map(([k,r])=>[k,url(r)]))}
+ const titles=d.prepare('SELECT garment,color_scope,title,title_zh,keywords,design_desc,updated_at FROM product_variant_titles WHERE product_id=? ORDER BY garment,color_scope').all(v.id)
+ const key=v.image_hash||crypto.createHash('sha256').update(v.source_url||images.print).digest('hex')
+ const item={key,images,titles}
+ for(const k of ['site','lang','source_url','image_hash','original_title','new_title','new_title_zh','title_lang','keywords','design_desc','print_tone','print_side','qualified','updated_at'])item[k]=v[k]
+ const result=await page(0,0,{item})
+ if(!Number.isSafeInteger(result.num))throw Error('主机未返回编号')
+ d.prepare('UPDATE products SET gallery_no=?,gallery_first_at=? WHERE id=?').run(result.num,result.first_at??null,v.id)
+ pushed+=result.added
+ }catch(e){failed++;error??='商品 '+v.id+'：'+e.message}
+ return {next:rows.at(-1)?.id||after,scanned:rows.length,pushed,failed,error,done:rows.length<5}
+}
+
+ async function publish(rels){
+ const config=p.join(data,'storage.json'),cfg=fs.existsSync(config)?JSON.parse(fs.readFileSync(config,'utf8')):{}
+ const dirs=[process.env.POD_FILES_DIR||cfg.filesDir||p.join(data,'files'),...cfg.legacy||[]]
+ const urls=new Map()
+ for(const rel of new Set(rels)){
+ if(!/^(orig|print|model|blank)\/[a-zA-Z0-9_.-]+\.(jpe?g|png|webp)$/i.test(rel))throw Error('图片路径异常 '+rel)
+ const src=dirs.map(dir=>p.join(dir,rel)).find(f=>fs.existsSync(f))
+ if(!src)throw Error('缺少图片 '+rel)
+ if(fs.statSync(src).size>64*1024*1024)throw Error('图片超过64MB')
+ const buf=await fs.promises.readFile(src),kind=rel.split('/')[0],hash=digest(buf)
+ let r=await page(0,0,{kind,hash})
+ if(!r.url)r=await page(0,0,{kind,hash,bytes:buf.toString('base64')})
+ urls.set(rel,r.url)
+ }
+ return rel=>urls.get(rel)
+ }
+ async function push(after=0,opt={}){
+ const db=d()
+ if(opt.plan){
+ const {lo=1,hi=Number.MAX_SAFE_INTEGER,ids}=opt.plan
+ if(![lo,hi].every(Number.isSafeInteger)||lo<1||hi<lo)throw Error('编号范围无效')
+ return {ids:db.prepare('SELECT id FROM products WHERE '+ready+' AND coalesce(gallery_no,id) BETWEEN ? AND ? '+(ids?'AND id IN (SELECT value FROM json_each(?))':'')+' ORDER BY id').all(lo,hi,...(ids?[JSON.stringify(ids)]:[])).map(x=>x.id)}
+ }
+ const ids=opt.ids??(await push(0,{plan:{}})).ids
+ return local?local.push(db,after,ids,opt.blanks):batch(db,after,ids,opt.blanks)
+ }
+ function start(full){return full||!d().prepare('SELECT 1 FROM products LIMIT 1').get()?0:rev()}
+ async function apply(item,full){
+ const db=d(),key=item.key
+ const old=db.prepare('SELECT * FROM products WHERE image_hash=? OR source_url=? ORDER BY trashed_at IS NOT NULL LIMIT 1').get(item.image_hash||key,item.source_url||null)
+ if(old?.trashed_at)return 'skipped'
+ const cfg=p.join(data,'storage.json')
+ const root=process.env.POD_FILES_DIR||(fs.existsSync(cfg)&&JSON.parse(fs.readFileSync(cfg,'utf8')).filesDir)||p.join(data,'files')
+ const remembered=db.prepare('SELECT rev FROM mt_gallery_state WHERE k=?').get('product:'+key)
+ if(old&&item.num&&(old.gallery_no!==item.num||old.gallery_first_at!==item.first_at))db.prepare('UPDATE products SET gallery_no=?,gallery_first_at=? WHERE id=?').run(item.num,item.first_at??null,old.id);if(!full&&old&&remembered?.rev>=item.rev)return 'skipped'
+ const seen=new Map()
+ async function image(url,kind,have){
+ if(!url)return have||null
+ const id=url.split('/').pop()
+ if(!/^[a-f0-9]{64}\.(jpg|webp|png|gif)$/.test(id)||url!==base+'/i/'+id)throw Error('非法图片链接')
+ if(seen.has(kind+id))return seen.get(kind+id)
+ if(have&&have.startsWith(kind+'/')&&!have.includes('..')&&!have.includes('\\')&&fs.existsSync(p.join(root,have))&&digest(await fs.promises.readFile(p.join(root,have)))===id.slice(0,64)){seen.set(kind+id,have);return have}
+ const rel=kind+'/mt-'+id,target=p.join(root,rel)
+ if(!fs.existsSync(target)||digest(await fs.promises.readFile(target))!==id.slice(0,64)){
+ let b
+ if(host){
+ const dir=await fs.promises.realpath((await fs.promises.readFile(p.join(__dirname,'图库路径.txt'),'utf8')).trim())
+ for(const {rel} of index.prepare('SELECT rel FROM files WHERE hash=?').all(id)){
+ try{
+ const file=await fs.promises.realpath(p.resolve(dir,rel))
+ if(!file.startsWith(dir+p.sep))continue
+ const bytes=await fs.promises.readFile(file)
+ if(digest(bytes)===id.slice(0,64)){b=bytes;break}
+ }catch{}
+ }
+ if(!b)throw Error('图库缺少图片或内容异常，印花号 #'+item.num+'，文件 '+id)
+ }else{
+ const r=await fetch(url,{redirect:'error',signal:AbortSignal.timeout(90000)})
+ if(!r.ok)throw Error('图片下载失败 '+r.status)
+ b=Buffer.from(await r.arrayBuffer())
+ }
+ if(digest(b)!==id.slice(0,64))throw Error('图片校验失败')
+ await fs.promises.mkdir(p.dirname(target),{recursive:true})
+ const tmp=target+'.'+crypto.randomUUID()+'.tmp'
+ await fs.promises.writeFile(tmp,b);await fs.promises.rename(tmp,target)
+ }
+ seen.set(kind+id,rel);return rel
+ }
+ const im=item.images,newer=!old||item.updated_at>=old.updated_at
+ const fields=item.num?{gallery_no:item.num,gallery_first_at:item.first_at??null}:{},variants=Object.assign(Object.create(null),JSON.parse(old?.model_images||'{}'))
+ for(const [k,kind,url] of [['print_image','print',im.print],['original_image','orig',im.original],['model_image','model',im.model]]){
+ if(url&&(newer||!old?.[k]||!fs.existsSync(p.join(root,old[k]))))fields[k]=await image(url,kind,old?.[k])
+ }
+ for(const [k,url] of Object.entries(im.variants))if(newer||!variants[k]||!fs.existsSync(p.join(root,variants[k])))variants[k]=await image(url,'model',variants[k])
+ if(Object.keys(variants).length)fields.model_images=JSON.stringify(variants)
+ if(newer)for(const k of ['original_title','new_title','new_title_zh','title_lang','keywords','design_desc','print_tone','print_side','qualified','updated_at'])if(item[k]!=null)fields[k]=item[k]
+ if(!old?.print_image)Object.assign(fields,{cut_status:'done',print_imported_at:new Date().toISOString()})
+ for(const k of Object.keys(fields))if(old?.[k]===fields[k])delete fields[k]
+ db.exec('BEGIN IMMEDIATE')
+ try{
+ let id=old?.id,changed=0
+ if(!id)id=Number(db.prepare("INSERT INTO products(site,lang,source_url,image_hash,created_by,created_at,updated_at) VALUES(?,?,?,?,'图库同步',?,?)").run(item.site,item.lang,item.source_url,item.image_hash||key,new Date().toISOString(),item.updated_at).lastInsertRowid)
+ else if(db.prepare('SELECT updated_at FROM products WHERE id=?').get(id)?.updated_at!==old.updated_at)throw Error('本地商品已变化')
+ if(Object.keys(fields).length)changed+=db.prepare('UPDATE products SET '+Object.keys(fields).map(k=>k+'=?').join(',')+' WHERE id=?').run(...Object.values(fields),id).changes
+ for(const v of item.titles||[])changed+=db.prepare('INSERT INTO product_variant_titles(product_id,garment,color_scope,title,title_zh,updated_at,keywords,design_desc) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(product_id,garment,color_scope) DO UPDATE SET title=excluded.title,title_zh=excluded.title_zh,keywords=excluded.keywords,design_desc=excluded.design_desc,updated_at=excluded.updated_at WHERE excluded.updated_at>product_variant_titles.updated_at').run(id,v.garment,v.color_scope,v.title,v.title_zh,v.updated_at,v.keywords,v.design_desc).changes
+ db.prepare('INSERT OR REPLACE INTO mt_gallery_state VALUES(?,?)').run('product:'+key,item.rev)
+ db.exec('COMMIT');return !old?'created':changed?'updated':'skipped'
+ }catch(e){db.exec('ROLLBACK');throw e}
+ }
+ async function pull(since=0,limit=2,full=false,opt={}){
+ if(opt.selection){
+ const selection={...opt.selection,after:opt.since||0}
+ const data=await page(0,0,{selection})
+ if(selection.preview)return data
+ const out={next:selection.after,done:data.done,got:data.items.length,created:0,updated:0,failed:0,skipped:0}
+ for(const item of data.items){out[await apply(item,!!selection.force)]++;out.next=item.num}
+ return out
+ }
+ limit=Math.min(limit,2)
+ const r=await page(since,limit),out={next:since,got:r.items.length,total:r.total,done:r.items.length<limit,created:0,updated:0,failed:0,skipped:0}
+ for(const item of r.items){out[await apply(item,full)]++;out.next=item.rev}
+ d().prepare("INSERT INTO mt_gallery_state VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET rev=max(rev,excluded.rev)").run(out.next)
+ return out
+ }
+ return {status,push,pull,start}
+}
+module.exports=bridge

@@ -1,0 +1,63 @@
+export async function mtDirectory(req,read,write,db){
+ const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store'}})
+ try{
+  const p=await req.json()
+  if(p.op==='report'){
+    const d=db()
+    if(!d.prepare("SELECT name FROM sqlite_master WHERE name='ai_usage'").get())return reply({rows:[]})
+    return reply({rows:d.prepare("SELECT id,created_at,kind,model,provider,ok,cost,(note LIKE '%未设置标题单价%' OR note LIKE '%用量不完整%') AS unknown FROM ai_usage ORDER BY id DESC").all()})
+  }
+  const fields={vision:['relayName','relayBaseUrl','relayVisionModel','relayApiKey'],image:['imageRelayName','imageRelayBase','imageRelayModel','imageRelayKey'],compatible:['','titleBaseUrl','titleModel','titleApiKey']}
+  if(!Object.hasOwn(fields,p.kind))return reply({error:'未知服务'},400)
+  const [name,url,model,key]=fields[p.kind]
+  const current=()=>({name:name?read(name,''):'兼容视觉',baseUrl:read(url,''),model:read(model,''),key:read(key,'')})
+  const cfg=current(),slot='ai.profiles.'+p.kind
+  const profiles=JSON.parse(read(slot,'[]'))
+  const list=()=>reply({profiles:profiles.map(({name,model},id)=>({id,name,model}))})
+  if(p.op==='list')return list()
+  if(p.op==='archive'&&name){
+    if(!cfg.key||!cfg.baseUrl||!cfg.model)return reply({error:'请先保存完整配置'},400)
+    if(profiles.length>=30)return reply({error:'最多保存 30 个方案'},400)
+    if(!profiles.some(x=>JSON.stringify(x)===JSON.stringify(cfg)))profiles.push(cfg)
+    write(slot,JSON.stringify(profiles));return list()
+  }
+  if(['use','remove'].includes(p.op)&&name&&Number.isInteger(p.id)&&profiles[p.id]){
+    const entry=profiles[p.id]
+    if(p.op==='use'){write(name,entry.name);write(url,entry.baseUrl);write(model,entry.model);write(key,entry.key)}
+    else {profiles.splice(p.id,1);write(slot,JSON.stringify(profiles))}
+    return list()
+  }
+  if(p.op==='model'){
+    if(!cfg.key||!cfg.baseUrl||p.baseUrl!==cfg.baseUrl||p.previous!==cfg.model)return reply({error:'配置已变化或不完整，请刷新后重试'},409)
+    if(typeof p.model!=='string'||!p.model.trim()||p.model.length>200)return reply({error:'模型名无效'},400)
+    write(model,p.model.trim());return reply({ok:true})
+  }
+  if(!['models','test'].includes(p.op))return reply({error:'操作无效'},400)
+  const addr=(p.baseUrl||cfg.baseUrl).trim().replace(/\/+$/,'')
+  const token=typeof p.key==='string'&&p.key.trim()?p.key.trim():addr===cfg.baseUrl?cfg.key:''
+  if(!addr||!token)return reply({error:'请先填写地址和密钥，更换地址要重新填写密钥'},400)
+  const u=new URL(addr)
+  if(u.username||u.password||u.hash||u.search||!(u.protocol==='https:'||u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname)))return reply({error:'请使用 HTTPS 接口地址'},400)
+  const res=await fetch(addr+'/models',{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
+  if(!res.ok)return reply({error:'模型列表 HTTP '+res.status+([401,403].includes(res.status)?'，请检查密钥与权限':'，可手动填写模型')},400)
+  const json=await res.json()
+  const data=json.data??json.models??json
+  const models=Array.isArray(data)?[...new Set(data.map(x=>typeof x==='string'?x:x?.id??x?.name).filter(x=>typeof x==='string'&&x.trim()&&x.length<=200&&!x.includes(token)))].slice(0,2000):[]
+  if(p.op==='test'){
+    const selected=(typeof p.model==='string'?p.model:cfg.model).trim()
+    const done=(ok,message)=>reply({models,ok,message})
+    if(!selected)return done(false,'连接成功，尚未指定模型')
+    if(models.length&&!models.includes(selected))return done(false,'当前分组未列出 '+selected+'，请更换模型')
+    if(p.kind==='image')return done(models.length>0,models.length?'连接成功，已列出该模型。未发起付费生图':'列表为空，未验证生图')
+    if(selected.length>200)return done(false,'模型名过长')
+    try{
+     const r=await fetch(addr+'/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(30000),body:JSON.stringify({model:selected,messages:[{role:'user',content:[{type:'text',text:'What color is this solid image? Reply with a single English color word.'},{type:'image_url',image_url:{url:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAIAAAACACAMAAAD04JH5AAAAA1BMVEX/AAAZ4gk3AAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAJklEQVR4nO3BAQEAAACCIP+vbkhAAQAAAAAAAAAAAAAAAAAAAO8GQIAAAfnHrWYAAAAASUVORK5CYII='}}]}],temperature:0.3})})
+     if(!r.ok)return done(false,'视觉请求 HTTP '+r.status+' · '+({401:'密钥无效',403:'无权限',404:'模型或路径不存在',429:'限流或额度不足',503:'上游暂不可用'}[r.status]||'服务商拒绝请求'))
+     const answer=(await r.json()).choices?.[0]?.message?.content
+     if(typeof answer==='string'&&/^red[.!。]?$/i.test(answer.trim()))return done(true,'视觉测试通过 · 已正确识别测试图')
+     return done(false,'收到回复，但未通过颜色识别测试')
+    }catch(e){return done(false,e.name==='TimeoutError'?'视觉请求超时':'视觉请求失败或返回格式异常')}
+  }
+  return reply({models})
+ }catch{return reply({error:'无法获取或保存配置，请检查地址和网络。仍可手动填写模型。'},400)}
+}

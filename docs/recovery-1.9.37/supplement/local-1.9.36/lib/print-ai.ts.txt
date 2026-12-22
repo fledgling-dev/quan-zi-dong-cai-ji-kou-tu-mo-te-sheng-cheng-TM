@@ -1,0 +1,78 @@
+import {configuredPrompt} from "./prompt-settings"
+import { choice } from "./project-settings"
+import sharp from "./sharp-lazy"
+import { generateImageBuffer, type ImageProvider } from "./ai-image"
+import prompts from "../release/host/mt-prompts.json"
+import type { Tone } from "./db"
+
+export type PrintAiMode = "repair" | "remix" | "extract"
+
+async function assertNoShirtSilhouette(image: Buffer): Promise<void> {
+  const size = 128
+  const pixels = await sharp(image).resize(size, size, { fit: "fill" })
+    .toColourspace("srgb").ensureAlpha().raw().toBuffer()
+  const rows = Array.from({ length: size }, (_, y) => {
+    let left = size
+    let right = -1
+    let count = 0
+    for (let x = 0; x < size; x++) {
+      if (pixels[(y * size + x) * 4 + 3] <= 128) continue
+      left = Math.min(left, x)
+      right = x
+      count++
+    }
+    return { left, right, count, width: Math.max(0, right - left + 1) }
+  })
+  const top = rows.findIndex((r) => r.count >= 3)
+  const bottom = rows.findLastIndex((r) => r.count >= 3)
+  if (top < 0 || bottom - top < 40) return
+  const row = (fraction: number) => rows[top + Math.round((bottom - top) * fraction)]
+  const shoulder = [.18, .25, .32, .39].map(row).reduce((a, b) => a.width > b.width ? a : b)
+  const body = [.53, .65, .77, .89, .96].map(row)
+  const bodyWidth = body[2].width
+  const neck = row(.05)
+  const hasSleeves = shoulder.width >= bodyWidth * 1.24 && shoulder.width >= 55
+    && body[2].left - shoulder.left >= 6 && shoulder.right - body[2].right >= 6
+  const filledTorso = bodyWidth >= 35 && body.every((r) =>
+    Math.abs(r.width - bodyWidth) <= bodyWidth * .10 && r.count >= r.width * .88
+      && Math.abs(r.left - body[2].left) <= bodyWidth * .08)
+  if (hasSleeves && filledTorso && neck.width < shoulder.width * .75) {
+    throw new Error("云端返回了整件 T 恤（有袖子和衣身），没有分离出印花。已保留商品之前的印花。")
+  }
+}
+
+export async function aiPrint(opts: {
+  mode: PrintAiMode
+  tone: Tone
+  print: Buffer | null
+  original: Buffer | null
+  instruction?: string
+  provider?: ImageProvider
+  meter?: { cost: number }
+}): Promise<Buffer> {
+  const images: Buffer[] = []
+  if (opts.original) images.push(await sharp(opts.original).resize({ width: 1280, height: 1280, fit: "inside", withoutEnlargement: true }).jpeg({ quality: 90 }).toBuffer())
+  if (opts.print) images.push(await sharp(opts.print).resize({width:1024,height:1024,fit:"inside",withoutEnlargement:true}).png().toBuffer())
+
+  const result = await generateImageBuffer({
+    prompt: [configuredPrompt(`print-${opts.mode}`, prompts[`print-${opts.mode}` as const], ""),opts.instruction,opts.original && opts.print ? "Image 1: product photo. Image 2: print." : opts.original ? "Input: product photo." : "Input: print artwork."].filter(Boolean).join("\n"),
+    images,
+    aspect: "1:1",
+    resolution: opts.mode === "extract" ? "2K" : undefined,
+    kind: opts.mode === "repair" ? "印花修复" : opts.mode === "remix" ? "印花二创" : "印花提取",
+    provider: opts.mode==="extract" ? opts.provider : choice(opts.mode),
+  })
+  if (opts.meter) opts.meter.cost += result.cost
+  const output = sharp(result.image)
+
+
+  const meta = await output.metadata()
+  const { channels } = await output.stats()
+  const alpha = meta.hasAlpha ? channels.at(-1) : undefined
+  if (!alpha || alpha.min > 16) {
+    throw new Error("AI 未返回透明背景，已保留原文件。请换用支持透明 PNG 的模型。")
+  }
+  if (alpha.max <= 24) throw new Error("云端抠图返回了空白透明图，请重试。")
+  if (opts.mode === "extract") await assertNoShirtSilhouette(result.image)
+  return output.png().toBuffer()
+}

@@ -1,0 +1,23 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MT 图库</title>
+<style>
+*{box-sizing:border-box}body{font:15px system-ui,"Microsoft Yahei";background:#f4f6fa;color:#17243b;margin:0}header{background:#132c38;color:#fff;padding:20px 5%;display:flex;align-items:center;gap:20px}header strong{font-size:21px;margin-right:auto}main{margin:34px auto;width:90%}form,article{background:white;padding:18px;border:1px solid #dfe6ea;border-radius:14px}form{max-width:390px;margin:10vh auto;padding:30px}input,button{padding:11px 15px;border-radius:8px;border:1px solid #d3dde1;background:white;font:inherit;color:inherit;max-width:100%}form>*{width:100%;margin:8px 0}button{cursor:pointer;color:#173744}button:hover,.on,form button{background:#087566;color:white}button:disabled{opacity:.4;cursor:default}nav,footer,section{display:flex;gap:9px;align-items:center;flex-wrap:wrap}section,footer{margin:20px 0}#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}img{width:100%;aspect-ratio:1;object-fit:contain;background:#eef2f5}article p{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}article{min-width:0}small{color:#536879}header small{color:#c7e6db}[hidden]{display:none!important}
+</style><header><strong>MT　图片库</strong><small id="who"></small><button hidden id="out">退出</button></header><main>
+<form hidden id="login"><h2>登录图库</h2><small>使用图床主机上的采集器账号</small><input placeholder="用户名" autocomplete="username" id="user" required><input placeholder="密码" id="pwd" type="password" autocomplete="current-password" required><button>登录</button><div id="msg"></div></form>
+<div hidden id="library"><nav id="nav"></nav><section><input type="search" placeholder="输入文件名" id="q"><button id="find">搜索</button><button id="reload">刷新</button><small>复制的直链可供妙手直接读取，请仅分享给需要的人。</small></section><div id="grid"></div><footer><button id="prev">上一页</button><span id="page"></span><button id="next">下一页</button></footer></div></main>
+<script>
+const $=id=>document.getElementById(id),el=(tag,text)=>{let x=document.createElement(tag);if(text)x.textContent=text;return x}
+let cat=0,offset=0,seq=0
+const post=(path,data)=>fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+$('login').onsubmit=async e=>{e.preventDefault();let r=await post('/login',{user:$('user').value,password:$('pwd').value});$('pwd').value='';$('msg').textContent=r.ok?'':r.status===429?'尝试太频繁，请稍后再试':'请检查主机账号和密码';if(r.ok)load()}
+$('out').onclick=async()=>{await post('/logout',{});location.reload()}
+async function load(){
+const id=++seq,r=await fetch('/list?'+new URLSearchParams({cat,offset,q:$('q').value}));if(id!==seq)return
+$('login').hidden=r.ok;$('library').hidden=$('out').hidden=!r.ok;if(!r.ok)return
+const {cats,items,user}=await r.json();$('who').textContent=user;$('nav').replaceChildren()
+cats.forEach((c,i)=>{const b=el('button',c);if(cat===i)b.className='on';b.onclick=()=>{cat=i;offset=0;$('q').value='';load()};$('nav').append(b)})
+$('grid').replaceChildren();if(!items.length)$('grid').textContent='暂无匹配图片'
+for(const f of items.slice(0,48)){let div=el('article'),a=el('a'),img=el('img'),b=el('button','复制直链'),n=el('p',f.name);n.title=f.name;a.href='/i/'+f.hash;a.target='_blank';a.rel='noopener';img.loading='lazy';img.src=a.href;img.alt=f.name;a.append(img);b.onclick=async()=>{try{await navigator.clipboard.writeText('https://img.xbwlkj.xin/i/'+f.hash);b.textContent='已复制'}catch{prompt('复制图片地址',a.href)}};div.append(a,n,b);$('grid').append(div)}
+$('prev').disabled=!offset;$('next').disabled=items.length<=48;$('page').textContent='第 '+(1+offset/48)+' 页'
+}
+$('find').onclick=()=>{offset=0;load()};$('q').onkeydown=e=>{if(e.key==='Enter')$('find').click()};$('prev').onclick=()=>{offset-=48;load()};$('next').onclick=()=>{offset+=48;load()};$('reload').onclick=load;load()
+</script></html>

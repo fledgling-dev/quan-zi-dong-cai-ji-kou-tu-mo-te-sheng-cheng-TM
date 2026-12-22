@@ -1,0 +1,14 @@
+const fs=require('fs'),p=require('path'),c=require('crypto'),assert=require('assert/strict'),api=require('./app/src/updates.cjs')
+const m=api.verify(fs.readFileSync(__dirname+'/pending37.json')),root=p.resolve(process.argv[2])
+assert.equal(m.version,'1.9.37')
+for(const [n,h,size] of m.files){
+ const data=fs.readFileSync(p.join(root,n))
+ assert.equal(data.length,size,n)
+ assert.equal(c.createHash('sha256').update(data).digest('hex'),h,n)
+}
+for(const n of fs.readdirSync(root,{recursive:true})){
+ if(/local-accounts\.enabled|\.db$|\.sqlite|\.env$|\.key$|private\.pem|sign\.pem|session\.bin|\.pfx$/i.test(n))throw Error(n)
+}
+console.log('OK',m.version,m.files.length)
+
+

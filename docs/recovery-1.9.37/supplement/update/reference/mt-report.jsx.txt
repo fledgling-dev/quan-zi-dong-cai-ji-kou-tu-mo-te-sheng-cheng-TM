@@ -1,0 +1,43 @@
+const mtCSS=`
+.mt-settings{font-size:14px;line-height:1.55;color:var(--foreground);display:grid;gap:16px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.mt-settings .mt-card,.mt-settings dialog{border:1px solid #8883;border-radius:15px;background:var(--background);color:inherit;overflow:hidden}
+.mt-settings .mt-line{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.mt-settings .mt-card>.mt-line,.mt-settings .mt-card>small{padding:14px 18px;display:flex}
+.mt-settings .mt-card>small{padding-top:0}
+.mt-settings .mt-item+.mt-item{border-top:1px solid #8883}
+.mt-settings .mt-item strong{min-width:230px;font-weight:500}
+.mt-settings small{font-size:12px;color:var(--muted-foreground)}
+.mt-settings :is(.mt-line,.mt-form,.mt-card) button{border:1px solid #8884;border-radius:8px;padding:6px 13px;font-size:13px;cursor:pointer;background:var(--background)}
+.mt-settings .mt-line button.mt-dark,.mt-settings .mt-form button.mt-dark{background:var(--foreground);color:var(--background)}
+.mt-settings button:disabled{opacity:.45;cursor:default}
+.mt-settings button:hover:not(:disabled){box-shadow:0 0 0 2px #8883}
+.mt-settings .mt-card table{width:100%;text-align:left;white-space:nowrap}
+.mt-settings .mt-card :is(td,th){padding:10px 16px;border-top:1px solid #8882;font-weight:500}
+.mt-settings .mt-card thead{background:var(--muted);font-size:12px}
+.mt-settings .mt-card tbody tr:hover{background:#88807a09}
+.mt-settings :is(.mt-card,.mt-form) :is(input,select){background:var(--background);color:inherit;border:1px solid #8884;padding:6px 9px;border-radius:7px;max-width:100%;font-size:13px}
+.mt-settings .mt-card td select{width:100%;min-width:155px;max-width:320px}
+.mt-settings dialog{margin:auto;width:min(780px,94vw);padding:20px;max-height:88vh;overflow:auto;box-shadow:0 18px 60px #0002}
+.mt-settings dialog::backdrop{background:#12141a65}
+.mt-settings dialog>.mt-line{margin-bottom:16px}
+.mt-settings .mt-form,.mt-settings .mt-form label{display:grid;gap:10px}
+.mt-settings .mt-form label{gap:5px}
+.mt-settings summary{cursor:pointer}
+`
+function MtReport(){
+ const [data,S]=React.useState([]),[filter,G]=React.useState({}),[err,E]=React.useState('')
+ React.useEffect(()=>{requestRows()},[])
+ async function requestRows(){try{const res=await fetch('/api/ai/relay?directory=1',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'report'})});const j=await res.json();if(!Array.isArray(j.rows))throw Error('账本暂时无法读取');S(j.rows);E('')}catch(e){E(e.message)}}
+ const date=v=>new Date(v).toLocaleDateString('sv-SE')
+ const rows=data.filter(x=>(!filter.from||date(x.created_at)>=filter.from)&&(!filter.to||date(x.created_at)<=filter.to)&&['provider','kind'].every(k=>!filter[k]||x[k]===filter[k]))
+ const money=x=>['relay','google'].includes(x.provider)||x.unknown?'费用未知':Number(x.cost).toFixed(4)
+ const sum=arr=>'¥'+arr.reduce((n,x)=>n+(money(x)==='费用未知'?0:Number(x.cost)),0).toFixed(2)
+ function download(){
+  const csv=[['时间','接口','用途','模型','状态','费用'],...rows.map(x=>[x.created_at,x.provider,x.kind,x.model,x.ok?'成功':'失败',money(x)])].map(line=>line.map(v=>'"'+String(v).replace(/^[\s]*[=+@-]/,"'$&").replace(/"/g,'""')+'"').join(',')).join('\r\n')
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\uFEFF',csv],{type:'text/csv'}));a.download='调用记录.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)
+ }
+ const today=date(Date.now())
+ return <div className="mt-card"><div className="mt-line"><strong>本月已知费用 {sum(data.filter(x=>date(x.created_at).slice(0,7)===today.slice(0,7)))}</strong>今日调用 {data.filter(x=>date(x.created_at)===today).length} 次 <button onClick={requestRows}>刷新</button>{err}</div>
+ <div className="mt-line">{['from','to'].map((k,i)=><input aria-label={i?'结束日期':'开始日期'} type="date" key={k} onChange={e=>G({...filter,[k]:e.target.value})}/>)}{['provider','kind'].map((k,i)=><select key={k} onChange={e=>G({...filter,[k]:e.target.value})}><option value="">{i?'全部用途':'全部接口'}</option>{[...new Set(data.map(x=>x[k]))].map(v=><option key={v}>{v}</option>)}</select>)}<button disabled={!rows.length} onClick={download}>导出 {rows.length} 条</button></div>
+ <details><summary style={{padding:'0 18px 15px'}}>查看筛选明细 · 已知费用 {sum(rows)}</summary><div style={{maxHeight:340,overflow:'auto'}}><table><tbody>{rows.map(x=><tr key={x.id}><td>{new Date(x.created_at).toLocaleString()}</td><td>{x.kind}</td><td>{x.model}</td><td>{x.ok?'成功':'失败'}</td><td>{money(x)}</td></tr>)}</tbody></table></div></details></div>
+}

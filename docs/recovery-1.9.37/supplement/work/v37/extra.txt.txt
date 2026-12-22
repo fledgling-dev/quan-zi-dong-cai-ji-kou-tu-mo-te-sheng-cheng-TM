@@ -1,0 +1,28 @@
+const mock=require('http').createServer((req,res)=>{
+ if(req.url!=='/v1/models'||req.headers.authorization!=='Bearer mock-only')return res.writeHead(403).end()
+ res.writeHead(200,{'Content-Type':'application/json'});res.end(JSON.stringify({data:[{id:'test-vision'},{id:'test-image'}]}))
+})
+await new Promise(ok=>mock.listen(0,'127.0.0.1',ok))
+try{
+ for(const kind of ['vision','image','compatible']){
+ const rsp=await fetch(base+'/api/ai/relay?directory=1',{method:'POST',headers:{'Content-Type':'application/json',Origin:base},body:JSON.stringify({kind,op:'models',baseUrl:'http://127.0.0.1:'+mock.address().port+'/v1',key:'mock-only'})})
+ const ob=await rsp.json()
+ assert(rsp.ok&&ob.models.includes('test-image')&&ob.models.includes('test-vision'),JSON.stringify(ob).slice(0,160))
+ }
+ console.log('PASS three model directories')
+}finally{mock.close()}
+const mem=new(require('node:sqlite').DatabaseSync)(':memory:'),quality=require(host+'/mt-quality.cjs')
+for(const flag of ['PASS','REVIEW','BLOCK']){
+ const o={title:'Blue sky graphic tee',titleZh:'蓝天印花短袖',keywords:['sky'],design:'['+flag+'] 蓝天白云图案'}
+ const run=()=>quality.audit(mem,{id:8},'img',o)
+ if(flag==='PASS')run();else assert.throws(run)
+ assert.equal(mem.prepare('select status from mt_history order by rowid desc limit 1').get().status,flag)
+}
+console.log('PASS audit history, block and review')
+const blankDB=new(require('node:sqlite').DatabaseSync)(p.join(data,'pod.db'))
+const names=blankDB.prepare('pragma table_info(blank_models)').all().map(x=>x.name)
+for(const k of ['side','px','py','pw','dpx','dpy','dpw'])assert(names.includes(k),k)
+blankDB.prepare("insert into blank_models(tone,image,side,px,py,pw,dpx,dpy,dpw,created_at) values('black','test.jpg','dual',0.1,0.2,0.3,0.6,0.2,0.25,datetime('now'))").run()
+assert.equal(blankDB.prepare('select dpx from blank_models where side=?').get('dual').dpx,0.6)
+blankDB.close()
+console.log('PASS dual model fields')

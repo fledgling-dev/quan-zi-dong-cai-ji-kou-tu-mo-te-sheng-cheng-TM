@@ -1,0 +1,27 @@
+async function b(e){
+ const {data,info}=await (0,f.f)(e).rotate().resize({width:512,height:512,fit:'inside',withoutEnlargement:true}).toColourspace('srgb').ensureAlpha().raw().toBuffer({resolveWithObject:true})
+ const {width:w,height:h}=info
+ const alpha=(x,y)=>x<0||y<0||x>=w||y>=h?0:data[4*(y*w+x)+3]/255
+ const luma=(r,g,b)=>.2126*r+.7152*g+.0722*b
+ const scores=[0,0],weights=[0,0,0],areas=[[0,0,0],[0,0,0]]
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+  const p=4*(y*w+x),a=data[p+3]/255
+  if(a<.08)continue
+  const r=data[p],green=data[p+1],blue=data[p+2]
+  const edge=Math.max(0,a-Math.min(alpha(x-1,y),alpha(x+1,y),alpha(x,y-1),alpha(x,y+1)))
+  const stroke=Math.max(0,a-Math.min((alpha(x-3,y)+alpha(x+3,y))/2,(alpha(x,y-3)+alpha(x,y+3))/2))
+  const weight=[a,edge,stroke*stroke]
+  for(let k=0;k<3;k++)weights[k]+=weight[k]
+  for(let j=0;j<2;j++){
+   const bg=j?245:28
+   const R=bg+(r-bg)*a,G=bg+(green-bg)*a,B=bg+(blue-bg)*a
+   const contrast=Math.abs(luma(R,G,B)-bg)
+   const chroma=Math.max(R,G,B)-Math.min(R,G,B)
+   const visibility=Math.min(1,Math.hypot(contrast,chroma*.25)/150)
+   for(let k=0;k<3;k++)areas[j][k]+=visibility*weight[k]
+  }
+ }
+ if(!weights[0])return 'black'
+ for(let j=0;j<2;j++)for(let k=0;k<3;k++)scores[j]+=[.35,.4,.25][k]*areas[j][k]/Math.max(weights[k],.001)
+ return scores[0]>=scores[1]?'black':'white'
+}

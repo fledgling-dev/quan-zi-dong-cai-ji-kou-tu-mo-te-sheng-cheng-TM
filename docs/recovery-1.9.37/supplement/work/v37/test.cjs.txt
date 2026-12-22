@@ -1,0 +1,43 @@
+const fs=require('fs'),p=require('path'),assert=require('assert/strict'),cp=require('child_process')
+const root=process.argv[2]+'/mt-releases-17',host=p.resolve(root,fs.readdirSync(root).find(n=>n.startsWith('v1.9.37-')),'host'),data=p.resolve(fs.mkdtempSync('test-'))
+const port='39836',base='http://127.0.0.1:'+port
+const child=cp.fork(host+'/server.js',[],{cwd:host,env:{...process.env,HOSTNAME:'127.0.0.1',PORT:port,MT_LOCAL_ACCOUNTS:'1',POD_DATA_DIR:data},windowsHide:true})
+async function test(){
+ await new Promise(r=>setTimeout(r,2400))
+ const html=await(await fetch(base)).text()
+ console.log(html.slice(0,130),html.match(/mt-sync-[\w.]+/g));assert(html.includes('mt-sync-1936e.js'),'not loaded')
+ const src=html.match(/src="([^"]*mt-sync-1936e.js[^"]*)"/)[1]
+ const code=await(await fetch(new URL(src,base))).text()
+ assert(code.includes('按编号选择'))
+ const req=async url=>{let r=await fetch(base+url);if(!r.ok)throw Error(r.status+' '+(await r.text()).slice(0,120));return r.json()}
+ const first=await req('/api/products?size=1&ids=1')
+ console.log(first.total,first.cardRange)
+ assert.equal(first.total,0)
+ const d=new(require('node:sqlite').DatabaseSync)(p.join(data,'pod.db'))
+ console.log(d.prepare('pragma table_info(products)').all().filter(x=>x.notnull&&!x.dflt_value).map(x=>x.name))
+ d.exec("BEGIN")
+ const add=d.prepare("insert into products(id,site,source_url,original_title,created_at,updated_at,gallery_no) values(?,'other',?,?,datetime('now'),datetime('now'),?)")
+ for(let i=1;i<=2020;i++)add.run(i,'test/'+i,i%2?'odd':'even',i===1?2000:i===2000?1:i===1002?null:i)
+ d.exec("update products set trashed_at=datetime('now') where id=1010;COMMIT")
+ d.close();const view=code.slice(code.indexOf('function mtCardRange'),code.indexOf('function mtScope'))
+ const react=require('D:/temu/node_modules/react'),jsx=require('D:/temu/node_modules/react-dom/server')
+ const render=new Function('u','tR','tZ',view+';return mtCardRange')(react,'button',req)
+ assert(jsx.renderToStaticMarkup(react.createElement(render,{query:'',apply(){}})).includes('按编号选择'))
+ async function choose(a,b,q=''){
+ const state=[a,b,false,''];let index=0,selection=null
+ const u={useState:()=>{const n=index++;return [state[n],v=>state[n]=v]},useRef:()=>({}),useEffect(){},createElement:(tag,props,...children)=>({tag,props,children})}
+ const v=new Function('u','tR','tZ',view+';return mtCardRange')(u,'button',req)({query:q,apply:x=>selection=x})
+ await v.children.find(x=>x?.tag==='button').props.onClick()
+ if(!selection&&!state[3])throw Error('missing feedback')
+ return selection
+ }
+ const range=await choose('1001','2000');assert.equal(range.size,999);assert(range.has(1)&&range.has(1001)&&range.has(1002)&&!range.has(2000)&&!range.has(1010))
+ assert.deepEqual([...(await choose('2000',''))],[1]);assert.equal((await choose('','10')).size,10)
+ assert.equal((await choose('','')).size,2019)
+ assert.equal((await choose('1001','1010','&q=odd')).size,5)
+ for(const [a,b] of [['22','1'],['0',''],['x','2'],['9999','']])assert.equal(await choose(a,b),null)
+ console.log('PASS range, filters, trash, temporary, single, empty and invalid')
+}
+test().catch(e=>{console.error(e);process.exitCode=1}).finally(()=>child.kill())
+
+

@@ -1,0 +1,3 @@
+const fs=require('fs'),b=fs.readFileSync(process.argv[2]),sig=Buffer.from('377abcaf271c0004','hex')
+for(let i=0;(i=b.indexOf(sig,i))>=0;i++){let end=i+32+Number(b.readBigUInt64LE(i+12))+Number(b.readBigUInt64LE(i+20));if(end<=b.length&&end-i>100000000){fs.writeFileSync(process.argv[3],b.subarray(i,end));process.exit(0)}}
+throw Error('archive')

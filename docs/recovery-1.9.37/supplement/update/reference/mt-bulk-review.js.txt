@@ -1,0 +1,59 @@
+class PrintReviewBar extends HTMLElement {
+ connectedCallback(){
+  this.innerHTML='<label><input type="checkbox"> 全选本页可通过印花</label><span></span><button type="button" style="background:var(--foreground,#171717);color:var(--background,#fff);border-radius:7px;padding:6px 12px;cursor:pointer">批量通过印花</button><small role="status" aria-live="polite"></small>'
+  this.style.cssText='align-items:center;flex-wrap:wrap;gap:14px;padding:10px 14px;border:1px solid #8884;border-radius:10px;margin:10px 0'
+  this.all=this.querySelector('input')
+  this.btn=this.querySelector('button')
+  this.note=this.querySelector('small')
+  this.all.onchange=()=>{for(const box of this.boxes())box.checked=this.all.checked;this.sync()}
+  this.btn.onclick=()=>this.approve()
+  this.watch=new MutationObserver(()=>this.sync())
+  this.watch.observe(this.parentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['running','item']})
+  this.notify=()=>this.sync()
+  this.parentElement.addEventListener('mt-review-ready',this.notify)
+  this.hostNode=this.parentElement
+  this.sync()
+ }
+ disconnectedCallback(){this.watch?.disconnect();this.hostNode?.removeEventListener('mt-review-ready',this.notify)}
+ boxes(){return Array.from(this.nextElementSibling?.querySelectorAll('mt-quality[batch]')||[]).map(el=>el.shadowRoot?.querySelector('[data-approve]')).filter(Boolean)}
+ sync(){
+  if(!this.isConnected)return
+  const boxes=this.boxes(),n=boxes.filter(b=>b.checked).length
+  const locked=this.busy||this.getAttribute('running')==='yes'
+  this.style.display=boxes.length||this.busy||this.note.textContent?'flex':'none'
+  this.all.disabled=!!locked||!boxes.length
+  this.all.checked=!!n&&n===boxes.length
+  this.all.indeterminate=!!n&&n<boxes.length
+  this.btn.disabled=!!locked||!n
+  this.btn.style.opacity=this.btn.disabled?'.45':'1'
+  const text='已选 '+n+' / '+boxes.length+(this.getAttribute('running')==='yes'?' · 请先暂停生成':'')
+  const span=this.querySelector('span')
+  if(span.textContent!==text)span.textContent=text
+  for(const b of boxes){
+   b.disabled=!!locked
+   for(const btn of b.parentElement.parentElement.querySelectorAll('button'))btn.disabled=!!this.busy
+  }
+ }
+ async approve(){
+  if(this.busy||this.btn.disabled)return
+  const selection=this.boxes().filter(b=>b.checked)
+  if(!selection.length||!confirm('确认通过已选的 '+selection.length+' 件印花？请先确认已逐件复核。仅对当前印花生效，操作将写入审核记录。'))return
+  let ok=0,failed=[]
+  this.busy=true;this.sync()
+  try{
+   for(const b of selection){
+    const el=b.getRootNode().host
+    this.note.textContent='正在通过 '+(ok+failed.length+1)+' / '+selection.length
+    if(!this.isConnected||this.getAttribute('running')==='yes'||!this.boxes().includes(b)||el.getAttribute('item')!==b.dataset.item){failed.push(b.dataset.item.slice(1));continue}
+    const status=await el.load({token:b.dataset.approve,decision:'PASS'})
+    if(status==='PASS')ok++
+    else failed.push(b.dataset.item.slice(1))
+   }
+  }finally{
+   this.busy=false
+   this.note.textContent='已通过 '+ok+' 件'+(failed.length?'，未通过或已跳过 '+failed.length+' 件（#'+failed.join('、#')+'），请刷新复核':'')
+   this.sync()
+  }
+ }
+}
+customElements.define('mt-print-review-bar',PrintReviewBar)

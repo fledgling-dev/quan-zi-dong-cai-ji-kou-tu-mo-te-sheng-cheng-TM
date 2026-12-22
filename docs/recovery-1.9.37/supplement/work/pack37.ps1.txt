@@ -1,0 +1,38 @@
+$ErrorActionPreference='Stop'
+Set-Location $PSScriptRoot
+$env:ELECTRON_BUILDER_7ZIP_PATH="$PWD\zip\package\win\x64\7za.exe"
+$env:ELECTRON_BUILDER_NSIS_DIR="$PWD\nsis"
+$env:ELECTRON_BUILDER_NSIS_RESOURCES_DIR="$PWD\plugins"
+$env:ELECTRON_BUILDER_CACHE="$PWD\ebcache"
+$env:CSC_IDENTITY_AUTO_DISCOVERY='false'
+$full="$PWD\v37\full"
+$src=(Get-ChildItem v37\verify-OiyFXE\mt-releases-17 -Directory | Select-Object -First 1).FullName
+node v37\check-full.cjs $src
+if($LASTEXITCODE){throw 'input'}
+New-Item -ItemType Directory "$full\resources","v37\installer" -Force | Out-Null
+Get-ChildItem full | Where-Object Name -ne resources | Copy-Item -Destination $full -Recurse -Force
+foreach($file in 'app.asar','host','engine','extensions'){Copy-Item "$src\$file" "$full\resources" -Recurse -Force}
+Copy-Item full\resources\tunnel,full\resources\elevate.exe "$full\resources" -Recurse -Force
+Copy-Item "$full\MT采集器.exe" mt37temp.exe -Force
+& 'D:\temu\desktop\node_modules\electron-winstaller\vendor\rcedit.exe' mt37temp.exe --set-product-version 1.9.37 --set-file-version 1.9.37
+if($LASTEXITCODE){throw 'version'}
+Copy-Item mt37temp.exe "$full\MT采集器.exe" -Force
+Copy-Item build-local\build v37\installer -Recurse -Force
+(Get-Content build-local\package.json -Raw).Replace('1.9.32','1.9.37') | Set-Content v37\installer\package.json -Encoding utf8
+Push-Location v37\installer
+node D:\temu\desktop\node_modules\electron-builder\cli.js --prepackaged $full --win nsis --x64 --publish never *> ../installer.log
+if($LASTEXITCODE){Get-Content ../installer.log -Tail 15; throw 'build'}
+Pop-Location
+$exe='v37\installer\dist\MT-1.9.37-Setup.exe'
+node extract.cjs $exe v37\verify.7z
+if($LASTEXITCODE){throw 'extract'}
+& $env:ELECTRON_BUILDER_7ZIP_PATH x v37\verify.7z '-ov37\unpacked' -y | Select-Object -Last 6
+if($LASTEXITCODE){throw 'archive'}
+node v37\check-full.cjs v37\unpacked\resources
+if($LASTEXITCODE){throw 'content'}
+$target='../outputs/MT-Collector-1.9.37-Full-Setup.exe'
+Copy-Item $exe $target
+Get-Item $target | Select-Object FullName,Length
+(Get-FileHash $target).Hash
+
+
