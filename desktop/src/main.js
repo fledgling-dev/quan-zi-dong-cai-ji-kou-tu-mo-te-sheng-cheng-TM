@@ -1154,6 +1154,16 @@ ipcMain.handle('host:open-print', async (event, id) => {
   return true
 })
 
+ipcMain.handle('host:open-model', async (event, id, image) => {
+  if (typeof image !== "string" || !/^model\/[^/\\:]+\.(png|jpe?g|webp|gif)$/i.test(image) || !hostWin || event.senderFrame !== event.sender.mainFrame || event.sender !== hostWin.webContents || !localHost || new URL(event.senderFrame.url).origin !== new URL(localHost.url).origin || !Number.isSafeInteger(id) || id <= 0) throw new Error('无法打开模特图')
+  const response = await net.fetch(`${localHost.url}/api/product-review/local-print?id=${id}&model=${encodeURIComponent(image)}`)
+  const data = await response.json()
+  if (!response.ok || typeof data.path !== 'string' || !/\.(png|jpe?g|webp|gif)$/i.test(data.path)) throw new Error(data.error || '无法找到本地模特图文件')
+  const error = await shell.openPath(data.path)
+  if (error) throw new Error(error)
+  return true
+})
+
 ipcMain.handle('ui:unlock', async (event, user, password, remember) => {
  if(event.sender!==lockWin?.webContents||event.senderFrame!==event.sender.mainFrame||verifying||unlocked)return {ok:false,offline:true,message:'请在登录窗口操作'}
  if(attempts>=MAX_ATTEMPTS)return {ok:false,left:0}

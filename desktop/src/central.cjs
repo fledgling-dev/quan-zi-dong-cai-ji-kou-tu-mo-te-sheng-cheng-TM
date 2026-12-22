@@ -1,6 +1,29 @@
 'use strict'
 const path=require('node:path'),fs=require('node:fs')
 const base='https://img.xbwlkj.xin'
+const directMT='https://direct.xbwlkj.xin:8443'
+let retryMT=0,probeMT=null,checkedMT=0
+async function mtRoute(endpoint,options){
+ if(!endpoint.startsWith(base+'/')||Date.now()<retryMT)return fetch(endpoint,options)
+ if(Date.now()>checkedMT){
+  if(!probeMT)probeMT=fetch(directMT+'/',{redirect:'error',signal:AbortSignal.timeout(4000)}).then(async r=>{
+   const ok=r.status===200&&r.headers.get('x-mt-route')==='direct'
+   await r.body?.cancel()
+   if(!ok)throw Error('route')
+   checkedMT=Date.now()+60000
+  }).catch(()=>{retryMT=Date.now()+45000}).finally(()=>{probeMT=null})
+  await probeMT
+  if(Date.now()<retryMT)return fetch(endpoint,options)
+ }
+ try{
+  const r=await fetch(directMT+endpoint.slice(base.length),options)
+  if(r.status<500)return r
+  await r.body?.cancel()
+ }catch(e){if(options.signal?.aborted)throw e}
+ retryMT=Date.now()+45000
+ return fetch(endpoint,options)
+}
+
 module.exports=function central({app,safeStorage,onInvalid}){
  const file=()=>path.join(app.getPath('userData'),'mt-gallery-session.bin')
  let token='',timer=null,last=0,remembered=false
@@ -13,7 +36,7 @@ module.exports=function central({app,safeStorage,onInvalid}){
   if(session)headers.cookie='mtgallery='+session
   const binary=route==='/sync/upload'&&typeof body?.bytes==='string'
   if(binary){headers['content-type']='application/octet-stream';headers['x-mt-kind']=body.kind;headers['x-mt-hash']=body.hash}
-  const r=await fetch(base+route,{headers,redirect:'error',method:body?'POST':'GET',body:binary?Buffer.from(body.bytes,'base64'):body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(route==='/sync/upload'?180000:110000)})
+  const r=await mtRoute(base+route,{headers,redirect:'error',method:body?'POST':'GET',body:binary?Buffer.from(body.bytes,'base64'):body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(route==='/sync/upload'?180000:110000)})
   if(r.status===401)throw Error('invalid')
   if(!r.ok&&route==='/sync/upload'){
  const code=(await r.json().catch(()=>null))?.code

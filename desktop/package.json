@@ -1,7 +1,7 @@
 {
   "name": "tm-collector",
   "productName": "MT采集器",
-  "version": "1.9.21",
+  "version": "1.9.37",
   "private": true,
   "description": "MT采集器 + POD 印花主机 Windows 桌面版（需密钥）",
   "main": "src/bootstrap.cjs",
@@ -46,7 +46,7 @@
       "shortcutName": "MT采集器（统一登录）",
       "differentialPackage": false,
       "include": "build/installer.nsh",
-      "artifactName": "MT-1.9.21-Setup.exe"
+      "artifactName": "MT-1.9.37-Setup.exe"
     },
     "extraResources": [
       {

@@ -1,6 +1,6 @@
-# MT 采集器 1.9.21
+# MT 采集器 1.9.37
 
-Windows 桌面客户端、商品管理页面、抠图服务及自建图库的代码归档。基于 [上游项目](https://github.com/fledgling-dev/quan-zi-dong-cai-ji-kou-tu-mo-te-sheng-cheng-TM) 整理。此包没有 Git 历史。
+Windows 桌面客户端、商品管理页面、抠图服务及自建图库的代码归档。基于 [上游项目](https://github.com/fledgling-dev/quan-zi-dong-cai-ji-kou-tu-mo-te-sheng-cheng-TM) 整理。此分支基于 source-1.9.21 和已校验的 1.9.37 Windows 热更新包。
 
 ## 目录
 
@@ -11,13 +11,15 @@ Windows 桌面客户端、商品管理页面、抠图服务及自建图库的代
 | desktop/scripts | 构建和打包脚本 |
 | worker | Python 抠图引擎 |
 | gallery | 单独部署的图库服务、编号、索引、上传、图库路径迁移 |
-| release/host | 1.9.21 的主机运行文件，保留已发布的同步界面及兼容修改 |
+| release/host | 1.9.37 的主机运行文件，保留已发布的同步界面及兼容修改 |
 
 ## 版本边界
 
 部分功能当时直接修改了 Next.js 构建结果，尚未全部回写到 TypeScript。仅运行 pnpm dev 会看到基础版本。桌面打包在生成主机依赖后，通过 desktop/scripts/apply-release.cjs 覆盖对应版本的运行文件并生成新的构建密钥。改动前端源码后应检查覆盖步骤，否则旧的页面快照会优先生效。开发基础版可单独运行 npm run build:base。
 
-重点文件包括 release/host/mt-gallery-bridge.cjs、release/host/mt-export.cjs 和 release/host/next-host/static/chunks/mt-sync-1921x.js。1.9.21 支持清空垃圾箱后手动重新拉取，保留尚未清空的垃圾箱记录。此前已加入编号范围、跳页、同步进度、二进制上传及签名热更新。
+1.9.37 整合 API 设置与模型列表、印花批量审核、标题属性与主图匹配、双面模特双落点、黑白试穿颜色同步和导出确认。
+
+前端入口在 release/host/next-host/static/chunks/mt-sync-1936e.js。印花审核与标题规则见 release/host/mt-quality.cjs 和 mt-title-priority.cjs。桌面源码来自该版 app.asar。热更新不含完整前端源码、数据库或服务端部署环境，未随包提供的基础源码和构建脚本沿用上一份仓库归档。
 
 ## Windows 构建
 

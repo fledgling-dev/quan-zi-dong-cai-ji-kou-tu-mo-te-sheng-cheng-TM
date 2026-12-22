@@ -1,5 +1,28 @@
 const fs=require('node:fs'),p=require('node:path'),crypto=require('node:crypto')
 const base='https://img.xbwlkj.xin'
+const directMT='https://direct.xbwlkj.xin:8443'
+let retryMT=0,probeMT=null,checkedMT=0
+async function mtRoute(endpoint,options){
+ if(!endpoint.startsWith(base+'/')||Date.now()<retryMT)return fetch(endpoint,options)
+ if(Date.now()>checkedMT){
+  if(!probeMT)probeMT=fetch(directMT+'/',{redirect:'error',signal:AbortSignal.timeout(4000)}).then(async r=>{
+   const ok=r.status===200&&r.headers.get('x-mt-route')==='direct'
+   await r.body?.cancel()
+   if(!ok)throw Error('route')
+   checkedMT=Date.now()+60000
+  }).catch(()=>{retryMT=Date.now()+45000}).finally(()=>{probeMT=null})
+  await probeMT
+  if(Date.now()<retryMT)return fetch(endpoint,options)
+ }
+ try{
+  const r=await fetch(directMT+endpoint.slice(base.length),options)
+  if(r.status<500)return r
+  await r.body?.cancel()
+ }catch(e){if(options.signal?.aborted)throw e}
+ retryMT=Date.now()+45000
+ return fetch(endpoint,options)
+}
+
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex')
 function bridge(getDb,host){
  const local=host?require('./catalog.cjs'):null
@@ -68,8 +91,9 @@ async function batch(d,after=0,ids,blanksWanted){
  }
  let pushed=0,failed=0,error=null
  if(blanksWanted){
- const blanks=d.prepare("SELECT image FROM blank_models WHERE image LIKE 'blank/%'").all()
- try{await precheck(blanks.map(x=>x.image))}catch{};for(const x of blanks)try{await sendImage(x.image,true,'空白模特')}catch(e){warnings.push(x.image+' '+e.message)}
+ const blanks=d.prepare("SELECT image,garment,color,side FROM blank_models WHERE image LIKE 'blank/%'").all()
+ try{await precheck(blanks.map(x=>x.image))}catch{};for(const x of blanks)try{const url=await sendImage(x.image,true,'空白模特')
+ if(url)await page(0,0,{blankInfo:{id:url.split('/').pop(),garment:String(x.garment||''),color:String(x.color||''),side:String(x.side||'')}})}catch(e){warnings.push(x.image+' '+e.message)}
  }
  for(const v of rows)try{
  const variants=JSON.parse(v.model_images||'{}')||{}
@@ -93,7 +117,7 @@ async function batch(d,after=0,ids,blanksWanted){
  for(const k of ['site','lang','source_url','image_hash','original_title','new_title','new_title_zh','title_lang','keywords','design_desc','print_tone','print_side','qualified','updated_at'])item[k]=v[k]
  const result=await page(0,0,{item})
  if(!Number.isSafeInteger(result.num))throw Error('主机未返回编号')
- d.prepare('UPDATE products SET gallery_no=?,gallery_first_at=? WHERE id=?').run(result.num,result.first_at??null,v.id)
+ if(!d.prepare('UPDATE products SET gallery_no=?,gallery_first_at=?,image_hash=coalesce(image_hash,?) WHERE id=? AND image_hash IS ? AND (gallery_no IS NULL OR gallery_no=?)').run(result.num,result.first_at??null,key,v.id,v.image_hash,result.num).changes)throw Error('编号或商品已变化，请核对后再同步')
  pushed+=result.added
  }catch(e){failed++;const message='商品 #'+(v.gallery_no||v.id)+' · '+e.message;failures.push({id:v.id,message});error??=message}
  return {next:rows.at(-1)?.id||after,scanned:rows.length,pushed,failed,error,warnings,failures,done:rows.length<5}
@@ -135,7 +159,8 @@ async function batch(d,after=0,ids,blanksWanted){
  function start(full){return full||!d().prepare('SELECT 1 FROM products LIMIT 1').get()?0:rev()}
  async function apply(item,full,manual=false){
  const db=d(),key=item.key
- const old=db.prepare('SELECT * FROM products WHERE image_hash=? OR source_url=? ORDER BY trashed_at IS NOT NULL LIMIT 1').get(item.image_hash||key,item.source_url||null)
+ const old=db.prepare('SELECT * FROM products WHERE image_hash=? OR (image_hash IS NULL AND source_url=?) ORDER BY image_hash IS NULL,trashed_at IS NOT NULL LIMIT 1').get(item.image_hash||key,item.source_url||null)
+ if(old?.gallery_no&&item.num&&old.gallery_no!==item.num)throw Error('图库商品编号冲突，请核对来源')
  const restore=!!(manual&&old?.trashed_at&&old.purged_at)
  if(old?.trashed_at&&!restore)return 'skipped'
  if(restore&&!item.images?.print)throw Error('图库缺少印花，无法重新拉取')
@@ -153,7 +178,7 @@ async function batch(d,after=0,ids,blanksWanted){
  const rel=kind+'/mt-'+id,target=p.join(root,rel)
  if(!fs.existsSync(target)||digest(await fs.promises.readFile(target))!==id.slice(0,64)){
  const endpoint=host?'http://127.0.0.1:17890/i/'+id:url
- const r=await fetch(endpoint,{redirect:'error',signal:AbortSignal.timeout(90000)})
+ const r=await mtRoute(endpoint,{redirect:'error',signal:AbortSignal.timeout(90000)})
  if(!r.ok)throw Error('图片下载失败 '+r.status)
  const b=Buffer.from(await r.arrayBuffer())
  if(digest(b)!==id.slice(0,64))throw Error('图片校验失败')
@@ -165,6 +190,7 @@ async function batch(d,after=0,ids,blanksWanted){
  }
  const im=item.images,newer=!old||item.updated_at>=old.updated_at
  const fields=item.num?{gallery_no:item.num,gallery_first_at:item.first_at??null}:{},variants=Object.assign(Object.create(null),restore?{}:JSON.parse(old?.model_images||'{}'))
+ if(old&&!old.image_hash)fields.image_hash=item.image_hash||key
  if(restore)Object.assign(fields,{trashed_at:null,purged_at:null,original_image:null,model_image:null,model_images:'{}',cut_status:'done',print_imported_at:new Date().toISOString()})
  for(const [k,kind,url] of [['print_image','print',im.print],['original_image','orig',im.original],['model_image','model',im.model]]){
  if(url&&(restore||newer||!old?.[k]||!fs.existsSync(p.join(root,old[k]))))fields[k]=await image(url,kind,restore?null:old?.[k])
@@ -200,6 +226,6 @@ async function batch(d,after=0,ids,blanksWanted){
  d().prepare("INSERT INTO mt_gallery_state VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET rev=max(rev,excluded.rev)").run(out.next)
  return out
  }
- return {status,push,pull,start}
+ return {status,push,pull,start,modelRequest:payload=>page(0,0,{...payload,kind:'model'}),numbers:keys=>page(0,0,{selection:{keys}})}
 }
 module.exports=bridge

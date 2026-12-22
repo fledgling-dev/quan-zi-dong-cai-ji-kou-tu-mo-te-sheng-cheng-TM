@@ -1,5 +1,5 @@
 'use strict'
-// Overlay the verified 1.9.21 runtime on a freshly built standalone host.
+// Overlay the verified 1.9.37 runtime on a freshly built standalone host.
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
@@ -29,4 +29,4 @@ for (const name of fs.readdirSync(from, { recursive: true })) {
   }
   fs.writeFileSync(target, data)
 }
-console.log('Applied MT 1.9.21 host runtime')
+console.log('Applied MT 1.9.37 host runtime')
