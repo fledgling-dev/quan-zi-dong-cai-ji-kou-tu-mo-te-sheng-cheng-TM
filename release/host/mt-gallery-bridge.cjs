@@ -1,29 +1,54 @@
 const fs=require('node:fs'),p=require('node:path'),crypto=require('node:crypto')
 const base='https://img.xbwlkj.xin'
 const directMT='https://direct.xbwlkj.xin:8443'
-let retryMT=0,probeMT=null,checkedMT=0
-async function mtRoute(endpoint,options){
- if(!endpoint.startsWith(base+'/')||Date.now()<retryMT)return fetch(endpoint,options)
- if(Date.now()>checkedMT){
-  if(!probeMT)probeMT=fetch(directMT+'/',{redirect:'error',signal:AbortSignal.timeout(4000)}).then(async r=>{
-   const ok=r.status===200&&r.headers.get('x-mt-route')==='direct'
-   await r.body?.cancel()
-   if(!ok)throw Error('route')
-   checkedMT=Date.now()+60000
-  }).catch(()=>{retryMT=Date.now()+45000}).finally(()=>{probeMT=null})
-  await probeMT
-  if(Date.now()<retryMT)return fetch(endpoint,options)
- }
- try{
-  const r=await fetch(directMT+endpoint.slice(base.length),options)
-  if(r.status<500)return r
-  await r.body?.cancel()
- }catch(e){if(options.signal?.aborted)throw e}
- retryMT=Date.now()+45000
+function mtRoute(endpoint,options){
+ if(endpoint.startsWith(base+"/"))endpoint=directMT+endpoint.slice(base.length)
+ if(!endpoint.startsWith(directMT+"/")&&!endpoint.startsWith("http://127.0.0.1:17890/i/"))throw Error("无效图库地址")
  return fetch(endpoint,options)
 }
 
 const digest=b=>crypto.createHash('sha256').update(b).digest('hex')
+function styleList(db){return JSON.parse(db.prepare("SELECT value FROM settings WHERE key='customGarments'").get()?.value||'[]')}
+const styleKey=s=>s.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase()
+async function syncStyles(db,send){
+ const payload=styleList(db).map(g=>({...g,wear:g.wear||'',profile:db.prepare('SELECT name,attributes,updated_at FROM garment_profiles WHERE garment=?').get(g.id)}))
+ const result=await send({styleSync:payload})
+ if(!Array.isArray(result?.styles)||!Array.isArray(result.aliases))throw Error('图库未提供品类数据')
+ const list=styleList(db),local=new Map()
+ db.exec('BEGIN IMMEDIATE')
+ try{
+ const codes=new Set(db.prepare('select code from garment_export_codes').all().map(x=>x.code))
+ for(const {profile,...g} of result.styles){
+ let here=list.find(x=>styleKey(x.name)===styleKey(g.name))
+ if(!here){
+ if(list.some(x=>x.id===g.id))throw Error('款式编号冲突')
+ const code=Array.from({length:90},(_,i)=>i+10).find(n=>!codes.has(n))
+ if(!code)throw Error('自定义款式编码已用完')
+ db.prepare('insert or ignore into garment_export_codes(garment,code) values(?,?)').run(g.id,code)
+ codes.add(code);list.push(g);here=g
+ }
+ local.set(g.id,here.id)
+ if(profile)db.prepare('INSERT INTO garment_profiles(garment,name,attributes,updated_at) VALUES(?,?,?,?) ON CONFLICT(garment) DO UPDATE SET name=excluded.name,attributes=excluded.attributes,updated_at=excluded.updated_at WHERE excluded.updated_at>garment_profiles.updated_at').run(here.id,profile.name,profile.attributes,profile.updated_at)
+ }
+ const aliases=result.aliases.map(x=>[x.id,local.get(x.canonical)]).filter(x=>x[1])
+ const save=db.prepare('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value')
+ save.run('customGarments',JSON.stringify(list));save.run('mtStyleAliases',JSON.stringify(aliases))
+ db.exec('COMMIT')
+ }catch(e){db.exec('ROLLBACK');throw e}
+ const reg=globalThis.__podCustomGarments
+ if(reg&&JSON.stringify(reg.list)!==JSON.stringify(list)){reg.list=list;reg.version++}
+ return list
+}
+function localStyleItem(db,item){
+ const aliases=new Map(JSON.parse(db.prepare("SELECT value FROM settings WHERE key='mtStyleAliases'").get()?.value||'[]'))
+ const variants=Object.create(null)
+ for(const [key,url] of Object.entries(item.images.variants||{})){
+ const [id,...rest]=key.split(':')
+ variants[[aliases.get(id)||id,...rest].join(':')]=url
+ }
+ return {...item,images:{...item.images,variants},titles:(item.titles||[]).map(t=>({...t,garment:aliases.get(t.garment)||t.garment}))}
+}
+
 function bridge(getDb,host){
  const local=host?require('./catalog.cjs'):null
  const data=process.env.POD_DATA_DIR||p.join(process.env.APPDATA,'爆款图案采集器','pod-data')
@@ -45,6 +70,7 @@ function bridge(getDb,host){
    process.send({type:'mt-catalog',id,since,limit,upload},err=>{if(err)finish('请重新登录 MT')})
  })
  }
+ async function styles(){return local?styleList(d()):syncStyles(d(),payload=>page(0,0,payload))}
  let mappedOnce=false;async function status(){
  const db=d(),counts=db.prepare("SELECT count(*) localTotal,count(CASE WHEN cut_status='done' AND print_image IS NOT NULL THEN 1 END) localReady FROM products WHERE trashed_at IS NULL").get()
  try{const info=await page(0,0);let mapped=0
@@ -148,7 +174,7 @@ async function batch(d,after=0,ids,blanksWanted){
  }
  async function push(after=0,opt={}){
  const db=d()
- if(opt.plan){
+ if(opt.plan){await styles();
  const {lo=1,hi=Number.MAX_SAFE_INTEGER,ids}=opt.plan
  if(![lo,hi].every(Number.isSafeInteger)||lo<1||hi<lo)throw Error('编号范围无效')
  return {ids:db.prepare('SELECT id FROM products WHERE '+ready+' AND coalesce(gallery_no,id) BETWEEN ? AND ? '+(ids?'AND id IN (SELECT value FROM json_each(?))':'')+' ORDER BY id').all(lo,hi,...(ids?[JSON.stringify(ids)]:[])).map(x=>x.id)}
@@ -158,7 +184,7 @@ async function batch(d,after=0,ids,blanksWanted){
  }
  function start(full){return full||!d().prepare('SELECT 1 FROM products LIMIT 1').get()?0:rev()}
  async function apply(item,full,manual=false){
- const db=d(),key=item.key
+ const db=d(),key=item.key;item=localStyleItem(db,item)
  const old=db.prepare('SELECT * FROM products WHERE image_hash=? OR (image_hash IS NULL AND source_url=?) ORDER BY image_hash IS NULL,trashed_at IS NOT NULL LIMIT 1').get(item.image_hash||key,item.source_url||null)
  if(old?.gallery_no&&item.num&&old.gallery_no!==item.num)throw Error('图库商品编号冲突，请核对来源')
  const restore=!!(manual&&old?.trashed_at&&old.purged_at)
@@ -172,7 +198,7 @@ async function batch(d,after=0,ids,blanksWanted){
  async function image(url,kind,have){
  if(!url)return have||null
  const id=url.split('/').pop()
- if(!/^[a-f0-9]{64}\.(jpg|webp|png|gif)$/.test(id)||url!==base+'/i/'+id)throw Error('非法图片链接')
+ if(!/^[a-f0-9]{64}\.(jpg|webp|png|gif)$/.test(id)||(url!==base+'/i/'+id&&url!==directMT+'/i/'+id))throw Error('非法图片链接')
  if(seen.has(kind+id))return seen.get(kind+id)
  if(have&&have.startsWith(kind+'/')&&!have.includes('..')&&!have.includes('\\')&&fs.existsSync(p.join(root,have))&&digest(await fs.promises.readFile(p.join(root,have)))===id.slice(0,64)){seen.set(kind+id,have);return have}
  const rel=kind+'/mt-'+id,target=p.join(root,rel)
@@ -212,7 +238,7 @@ async function batch(d,after=0,ids,blanksWanted){
  }catch(e){db.exec('ROLLBACK');throw e}
  }
  async function pull(since=0,limit=2,full=false,opt={}){
- if(opt.selection){
+ if(!since&&!opt.since)await styles();if(opt.selection){
  const selection={...opt.selection,after:opt.since||0}
  const data=await page(0,0,{selection})
  if(selection.preview)return data
@@ -226,6 +252,6 @@ async function batch(d,after=0,ids,blanksWanted){
  d().prepare("INSERT INTO mt_gallery_state VALUES('cursor',?) ON CONFLICT(k) DO UPDATE SET rev=max(rev,excluded.rev)").run(out.next)
  return out
  }
- return {status,push,pull,start,modelRequest:payload=>page(0,0,{...payload,kind:'model'}),numbers:keys=>page(0,0,{selection:{keys}})}
+ return {styles,status,push,pull,start,modelRequest:payload=>page(0,0,{...payload,kind:'model'}),numbers:keys=>page(0,0,{selection:{keys}})}
 }
-module.exports=bridge
+module.exports=bridge;bridge.syncStyles=syncStyles;bridge.localStyleItem=localStyleItem

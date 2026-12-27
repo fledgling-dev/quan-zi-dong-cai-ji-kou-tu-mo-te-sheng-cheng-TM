@@ -75,12 +75,16 @@ exports.finish=(obj,lang,o,clean)=>{
  if(!structured(lang,o)||!/^\s*(?:\[|【|\()\s*(?:PASS|通过)/i.test(obj.design)||!obj.title.trim())return originalFinish(obj,lang,o,clean)
  const a=get(o)
  const parse=v=>v.split(/[|｜]/).map(x=>x.replace(/[\[\]【】]/g,'').replace(/\s+/g,' ').trim())
- const en=parse(obj.title),zh=parse(obj.titleZh)
+ const en=parse(obj.title).map(x=>x.replace(/\s+(?:(?:graphic|print|design|tee|t[- ]?shirt|hoodie)\s*)+$/i,'').trim()),zh=parse(obj.titleZh||'').map(x=>x.replace(/(?:印花|图案|T恤|短袖|卫衣)+$/i,'').trim())
+ const slang=/\b(?:shit|fuck(?:ing|ers?|ed)?)\b/i
+ if(slang.test(obj.title)&&/文字|标语|字母|字体|短语|俚语/.test(obj.design)){
+  en.splice(0,en.length,'Streetwear Slogan');zh.splice(0,zh.length,'街头标语')
+ }
  const list=/[,，、;；\n]|(?:\band\b.*\band\b)/i
  const pair=i=>{
   const theme=clean(en[i]||'').replace(/\s+(?:graphic|print|design)$/i,'').trim()
   const cn=(zh[i]||zh[0]||'').replace(/(?:印花|图案)$/,'').trim()
-  if(!theme||!cn||list.test(theme)||list.test(cn)||theme.length>42||theme.split(/\s+/).length>6||cn.length>18||/\b(?:t[- ]?shirt|tee|hoodie|men's|women's)\b/i.test(theme)||/T恤|男士|女士/i.test(cn))return null
+  if(!theme||!cn||!/[\u3400-\u9fff]/.test(cn)||list.test(theme)||list.test(cn)||theme.length>42||theme.split(/\s+/).length>6||cn.length>18||/\b(?:t[- ]?shirt|tee|hoodie|men's|women's)\b/i.test(theme)||/T恤|男士|女士/i.test(cn))return null
   return {cn,theme}
  }
  const choices=[pair(0),pair(1)].filter(Boolean)
@@ -110,7 +114,40 @@ exports.finish=(obj,lang,o,clean)=>{
  for(let level=4;level>=0&&!chosen;level--){
   chosen=choices.map(item=>form(item,level)).find(x=>x.title.length<=150)
  }
- if(!chosen)return {...obj,mtIssue:'印花主题过长，请简化后重试'}
+ if(!chosen){
+  // Only reached for a passed design after both original candidates failed.
+  const eng=en.join(' '), chinese=zh.join(' ')
+  const ideas=[]
+  function addTheme(enText,cnText){
+   const theme=clean(enText).trim()
+   if(theme&&cnText&&/[\u3400-\u9fff]/.test(cnText)&&theme.length<=42&&cnText.length<=18&&!list.test(theme)&&!list.test(cnText))ideas.push({theme,cn:cnText})
+  }
+  const parts=v=>v.split(/[,，、;；:：]|\s+(?:with|featuring|and)\s+|以及|和|与/i).map(t=>t.trim()).filter(Boolean)
+  const animalCount=['cat','dog','bear','wolf','tiger','lion','fox','owl','bird','rabbit','frog','butterfly','horse','puppy','kitten'].filter(w=>new RegExp('\\b'+w+'(?:s|es)?\\b','i').test(eng)).length
+  if(animalCount>=2&&(chinese.match(/[猫狗熊狼虎狮狐鸟兔蛙蝶马犬]/g)||[]).length>=2)addTheme('Animal Group','动物组合')
+  if(/cartoon|anime/i.test(eng)&&/卡通|动漫/.test(chinese)&&list.test(eng))addTheme(/anime/i.test(eng)?'Anime Ensemble':'Cartoon Ensemble',/动漫/.test(chinese)?'动漫群像':'卡通群像')
+  for(let j=en.length-1;j>=0;j--){
+   const text=parts(en[j]).find(t=>!/\b(?:shirt|tee|hoodie|men|women|cotton|sleeve|neck|fit|washed|unisex)\b/i.test(t))
+   const cn=parts(zh[j]||zh[0]||'').find(t=>!/T恤|男士|女士|短袖|纯棉|圆领|宽松|水洗/.test(t))
+   if(text&&cn){
+    const a=text.replace(/\s+(?:graphic|design|print)$/i,'').trim(),b=cn.replace(/(?:印花|图案)$/,'').trim()
+    if(a.split(/\s+/).length<=6&&/^[a-z0-9]/i.test(a)&&! /\b(?:the|a|of|in|on|an|for|to|wearing)$/i.test(a)&&b.length>=2&&!/[的和与及在]$/.test(b))addTheme(a,b)
+   }
+  }
+  const subjects=[['Cat','猫'],['Kitten','小猫'],['Dog','狗'],['Bear','熊'],['Wolf','狼'],['Tiger','老虎'],['Dragon','龙'],['Butterfly','蝴蝶'],['Bird','鸟'],['Flower','花卉'],['Rose','玫瑰'],['Mountain','山峰'],['Ocean','海洋'],['Wave','海浪'],['Sunset','日落'],['Desert','沙漠'],['Forest','森林'],['Truck','卡车'],['Car','汽车'],['Motorcycle','摩托车'],['Skull','骷髅'],['Skeleton','骷髅'],['Anime','动漫'],['Cartoon','卡通'],['Character','角色'],['Landscape','风景'],['Geometric','几何'],['Abstract','抽象'],['Typography','文字'],['Quote','语录'],['Floral','花卉'],['Animal','动物']]
+  for(const [term,cn] of subjects)if(new RegExp('\\b'+term+'s?\\b','i').test(eng)&&chinese.includes(cn))addTheme(term,cn)
+  if(/文字印花|纯文字|字体|英文语句|手写体|字母组合/.test(obj.design))addTheme('Statement Lettering','个性文字')
+  for(const item of ideas){
+   for(let level=4;level>=0;level--){
+    const x=form(item,level)
+    if(x.title.length<=150){chosen=x;break}
+   }
+   if(chosen)break
+  }
+ }
+ if(!chosen)return {...obj,mtIssue:'未能提取可靠的中英文短主题或核心属性超限，请检查文案'}
+
+
  const {titleZh,theme}=chosen
  const title=clean(chosen.title).trim()
 

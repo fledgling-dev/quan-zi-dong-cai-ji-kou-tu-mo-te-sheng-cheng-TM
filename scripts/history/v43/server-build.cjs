@@ -1,0 +1,5 @@
+const fs=require('fs'),crypto=require('crypto'),src=fs.readFileSync('D:/MT图床/upload.cjs'),s=src.toString()
+const ns=s.replace('const {item,kind,','const {styleSync,item,kind,').replace('if(cpLink){',"if(styleSync){check(n<1048576);return require('./mt-styles.cjs')(catalog,styleSync,check)}\n if(cpLink){")
+require('assert')(ns.includes('styleSync,item')&&ns.includes('mt-styles.cjs'))
+fs.writeFileSync('upload.cjs',ns)
+fs.writeFileSync('upload.hash',crypto.createHash('sha256').update(src).digest('hex'))

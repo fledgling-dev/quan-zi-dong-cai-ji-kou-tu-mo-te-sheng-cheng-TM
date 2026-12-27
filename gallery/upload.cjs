@@ -17,7 +17,28 @@ module.exports=async function(req,valid){
  for await(const part of req)parts.push(part)
  check(valid())
  const data=Buffer.concat(parts,n)
- const {item,kind,hash,bytes,selection,lookup}=binary?{kind:req.headers['x-mt-kind'],hash:req.headers['x-mt-hash'],bytes:data}:JSON.parse(data.toString('utf8'))
+ const {styleSync,item,kind,hash,bytes,selection,lookup,cpLink,blankInfo}=binary?{kind:req.headers['x-mt-kind'],hash:req.headers['x-mt-hash'],bytes:data}:JSON.parse(data.toString('utf8'))
+ const cp=require('./cp.cjs')
+ if(!binary){
+
+ if(styleSync){check(n<1048576);return require('./mt-styles.cjs')(catalog,styleSync,check)}
+ if(cpLink){
+ const {num,id,key}=cpLink
+ check(Number.isSafeInteger(num)&&num>0&&typeof id==='string'&&/^[a-f0-9]{64}\.(jpg|png|webp|gif)$/.test(id))
+ const rec=catalog.prepare('select ident from print_numbers join catalog using(ident) where num=?').get(num)
+ check(rec&&rec.ident===key)
+ check(db.prepare('select 1 from files where cat=? and hash=?').get(cats[3],id),'INDEX')
+ cp.enqueue(num,id);await cp.start()
+ const v=db.prepare('select mt,rel from cp_links where print=? and hash=?').get(num,id)
+ return {mt:v?.mt,name:v&&p.basename(v.rel)}
+ }
+ if(blankInfo){
+ const {id,garment,color,side}=blankInfo
+ check(typeof id==='string'&&/^[a-f0-9]{64}\.(jpg|png|webp|gif)$/.test(id)&&[garment,color,side].every(v=>typeof v==='string'&&v.length<=64))
+ const mt=await cp.register(id,JSON.stringify({garment,color,side}))
+ return {mt}
+ }
+ }
  if(lookup){
  check(Array.isArray(lookup)&&lookup.length<=128)
  const find=db.prepare('select hash,rel from files where cat=? and hash in (?,?,?,?)')
@@ -55,6 +76,7 @@ module.exports=async function(req,valid){
  fs.writeFileSync(tmp,b);fs.renameSync(tmp,file)
  const st=fs.statSync(file)
  db.prepare('insert or replace into files values(?,?,?,?,?,?,?)').run(rel,cat,id,id,st.size,st.mtimeMs,'upload')
- if(kind==='blank')require('./number-print.cjs').blank(id)
+ if(kind==='blank')await cp.register(id)
+ if(kind==='model')cp.pending(id)
  return {url:base+id}
 }

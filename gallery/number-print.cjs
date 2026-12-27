@@ -49,8 +49,6 @@ function file(url,num,cat,sub=''){
 module.exports=function(images,num){
  file(images.print,num,'印花')
  if(images.original)file(images.original,num,'原图')
- const urls=[...new Set([images.model,...Object.values(images.variants||{})].filter(Boolean))]
- urls.forEach((url,i)=>file(url,num,'贴了印花的模特图','-'+(i+1)))
+ require('./cp.cjs').product(images,num)
 }
-module.exports.blank=id=>file(id,1,'模特图')
-
+module.exports.blank=id=>require('./cp.cjs').register(id)

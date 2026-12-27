@@ -4,3 +4,7 @@
 *.xlsx -text
 *.mp3 -text
 release/** -text
+
+extensions/** -text
+desktop/src/generated/** -text
+scripts/history/** -text

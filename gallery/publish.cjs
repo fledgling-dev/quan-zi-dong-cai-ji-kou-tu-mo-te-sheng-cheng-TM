@@ -31,7 +31,7 @@ module.exports=async function publish(rels,localOnly=false){
  }else if(hash(await fs.promises.readFile(target))!==digest)throw Error('图库文件内容异常 '+name)
  const st=fs.statSync(target)
  save.run(p.relative(root,target),cat,name,id,st.size,st.mtimeMs,'export')
- if(cat==='模特图')require('./number-print.cjs').blank(id)
+ if(cat==='模特图')await require('./number-print.cjs').blank(id)
  urls.set(rel,service+'/i/'+id)
  }
  }finally{db.close()}

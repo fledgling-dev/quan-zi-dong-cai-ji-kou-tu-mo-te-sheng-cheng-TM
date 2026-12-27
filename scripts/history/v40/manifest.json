@@ -1,0 +1,23 @@
+{
+  "base": "1.9.39",
+  "files": [
+    {
+      "file": "host/mt-title-priority.cjs",
+      "baseSha256": "8de6e57fd2e24a6dacb0690dd3316c993007f407c44f4a57dd351a749e521606",
+      "sha256": "085db4e744ab5e409c30894dcec1ac08d446ada4317609fc47e120811e962036",
+      "bytes": 12851
+    },
+    {
+      "file": "host/mt-quality.cjs",
+      "baseSha256": "665a267a88fffde47d0826bca41d70976e85156da97ac5aeefeca135e3c4a0a2",
+      "sha256": "742d3396fa1e609ab19df1a4000e25d8349f0dc33648f786d80e12502b7d945d",
+      "bytes": 21261
+    },
+    {
+      "file": "host/next-host/server/chunks/lib_pipeline_ts_1wvt72fx0o97n._.js",
+      "baseSha256": "ad79934d9b65f46e12e207e6cccd6a82c3343a752d07f57e7a1e25ae1dde756d",
+      "sha256": "1c542ed4c27a81494bb1491a80568cca72f62138ddd9c39fd1eadb52ffcf7292",
+      "bytes": 15801
+    }
+  ]
+}

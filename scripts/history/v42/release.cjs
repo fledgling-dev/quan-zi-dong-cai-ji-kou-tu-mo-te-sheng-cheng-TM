@@ -1,0 +1,44 @@
+const fs=require('fs'),c=require('crypto'),p=require('path'),assert=require('assert/strict'),a=require('D:/temu/desktop/node_modules/@electron/asar'),api=require('./app/src/updates.cjs')
+process.chdir(__dirname)
+const home='D:/MT更新服务器/',file=home+'public/latest.json',old=fs.readFileSync(file),m=api.verify(old)
+assert.equal(m.version,'1.9.41')
+const hash=b=>c.createHash('sha256').update(b).digest('hex')
+assert.equal(hash(fs.readFileSync('old.asar')),m.files.find(x=>x[0]==='app.asar')[1])
+assert.deepEqual(a.listPackage('app.asar').sort(),a.listPackage('old.asar').sort())
+for(const path of a.listPackage('old.asar')){
+ const n=path.slice(1)
+ if(!a.statFile('old.asar',n).files&&!['package.json'].includes(n.replaceAll('\\','/')))assert(a.extractFile('old.asar',n).equals(a.extractFile('app.asar',n)),n)
+}
+const changes=require('./changes.json')
+assert(old.equals(fs.readFileSync('../v41/pending41.json')))
+const source=n=>fs.readFileSync(n==='app.asar'?n:'overlay/'+n)
+
+m.version='1.9.42'
+m.notes='TEMU 成品图优先直连，故障时自动验证并导出备用隧道链接。'
+for(const name of changes){
+ const b=source(name),entry=m.files.find(x=>x[0]===name)
+ entry[1]=hash(b);entry[2]=b.length
+}
+const data=JSON.stringify(m)
+if(process.argv.includes('--publish')){
+ const pending=fs.readFileSync('pending42.json');assert.deepEqual(api.verify(pending),m)
+ for(const name of changes){
+ const b=source(name),dest=home+'public/'+hash(b)
+ if(!fs.existsSync(dest))fs.writeFileSync(dest,b,{flag:'wx'})
+ assert(fs.readFileSync(dest).equals(b))
+ }
+ const id=c.randomUUID(),tmp=file+'.'+id
+ fs.writeFileSync(home+'private/backup41-'+id+'.json',old,{flag:'wx'})
+ fs.writeFileSync(home+'private/1.9.42.json',pending,{flag:'wx'})
+ fs.writeFileSync(tmp,pending,{flag:'wx'})
+ assert(fs.readFileSync(file).equals(old))
+ fs.renameSync(tmp,file);assert.deepEqual(api.verify(fs.readFileSync(file)),m)
+ console.log('published',m.version)
+}else{
+ const raw=JSON.stringify({data,sig:c.sign(null,Buffer.from(data),fs.readFileSync(home+'private/sign.pem')).toString('base64')})
+ assert.deepEqual(api.verify(raw),m)
+ fs.writeFileSync('pending42.json',raw)
+ console.log('signed, unpublished',m.version,m.files.length)
+}
+
+

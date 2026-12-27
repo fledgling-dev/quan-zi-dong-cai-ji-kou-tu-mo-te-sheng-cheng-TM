@@ -13,7 +13,7 @@ async function publish(b,hash,ext,send=modelRequest,wait=sleep){
  let uploaded=false
  for(let attempt=0;;attempt++){
   try{
-   let response=await fetch(url,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(15000)})
+   let response=await fetch(url,{method:'HEAD',redirect:'error',signal:AbortSignal.timeout(8000)})
    if(response.status===404&&!uploaded){
     const existing=await request({hash})
     if(!existing.url){
@@ -24,7 +24,7 @@ async function publish(b,hash,ext,send=modelRequest,wait=sleep){
     response=await fetch(url,{method:'HEAD',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)})
    }
    if(!response.ok||!response.headers.get('content-type')?.startsWith('image/'))
-    throw Error('公网图片验证失败 HTTP '+response.status)
+    throw Error('公网直连图片验证失败 HTTP '+response.status)
    return {url,uploaded}
   }catch(err){
    if(err.transport||attempt>=3)throw err

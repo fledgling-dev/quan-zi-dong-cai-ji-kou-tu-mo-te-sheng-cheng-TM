@@ -7,6 +7,7 @@ let busy=0,running=false
 async function refresh(){if(running)return;running=true;try{await scan()}catch(e){console.error(new Date(),e.message)}finally{running=false}}
 fs.watch(__dirname,(event,name)=>{if(name==="图库路径.txt")setTimeout(refresh,1000)});const tick=()=>{refresh();for(let [k,v] of sessions)if(v.until<now())sessions.delete(k);for(let [k,v] of attempts)if(v.until<now())attempts.delete(k)}
 const getAccount=u=>{let a=new DatabaseSync(accounts,{readOnly:true});try{return a.prepare('SELECT password_hash FROM accounts WHERE username=?').get(u)?.password_hash}finally{a.close()}}
+require('./cp.cjs').start()
 const server=http.createServer({requestTimeout:180000},async(req,res)=>{
  const send=(s,b='',t='text/plain;charset=utf-8')=>{res.writeHead(s,{'Content-Type':t});res.end(b)}
  res.setHeader('X-Content-Type-Options','nosniff')
@@ -73,8 +74,8 @@ const server=http.createServer({requestTimeout:180000},async(req,res)=>{
  attempts.delete(ip);const token=crypto.randomBytes(32).toString('hex')
  if(getAccount(u)!==stored)return send(401)
  for(const [id,session] of sessions)if(session.u===u)sessions.delete(id)
- sessions.set(token,{u,stored,until:now()+24*3600000})
- res.setHeader('Set-Cookie','mtgallery='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=86400')
+ sessions.set(token,{u,stored,until:now()+72*3600000})
+ res.setHeader('Set-Cookie','mtgallery='+token+'; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=259200')
  return send(204)
  }
  const release=path.match(/^\/updates\/(latest\.json|[a-f0-9]{64})$/)
@@ -100,8 +101,21 @@ const server=http.createServer({requestTimeout:180000},async(req,res)=>{
    return send(200,JSON.stringify(require('./catalog.cjs').page(since,limit)),'application/json;charset=utf-8')
  }
  const q=url.searchParams,cat=cats[Number(q.get('cat'))]||cats[0],word=(q.get('q')||'').slice(0,100),offset=Math.max(0,parseInt(q.get('offset'))||0)
- const items=db.prepare('SELECT name,hash FROM files WHERE cat=? AND instr(lower(name),lower(?))>0 ORDER BY name,rel LIMIT 49 OFFSET ?').all(cat,word,offset)
- return send(200,JSON.stringify({cats,items,user:s.u}),'application/json;charset=utf-8')
+ const mt=cat===cats[3]&&/^MT([1-9]\d*)$/i.exec(word),pn=cat===cats[3]&&/^(?:CP)?([1-9]\d*)$/i.exec(word)
+ const items=mt||pn?db.prepare('select f.name,f.hash,f.rel from cp_links c join files f on f.rel=c.rel where '+(mt?'c.mt':'c.print')+'=? order by c.print,c.mt,f.rel limit 49 offset ?').all(Number((mt||pn)[1]),offset):db.prepare('SELECT name,hash,rel FROM files WHERE cat=? AND instr(lower(name),lower(?))>0 ORDER BY name,rel LIMIT 49 OFFSET ?').all(cat,word,offset)
+ return send(200,JSON.stringify({cats,items:items.map(({name,hash,rel})=>{
+ if(cat===cats[2]){
+ const meta=db.prepare('select hint from mt_features where sample=?').get(hash)?.hint
+ if(meta?.startsWith('{'))try{const v=JSON.parse(meta);name+=' · '+[v.garment,v.color,v.side].filter(Boolean).join(' / ')}catch{}
+ }
+ if(cat===cats[3]){
+ const v=db.prepare('select status from cp_links join mt_features on mt=num where rel=?').get(rel)
+ if(rel.includes('待关联'))name='待关联 · '+name
+ else if(v?.status==='待补底图')name+=' · 待补底图'
+ if(rel.includes('历史版本'))name='历史版本 · '+name
+ }
+ return {name,hash}
+ }),user:s.u}),'application/json;charset=utf-8')
  }catch(e){if(!res.headersSent)send(400);else res.destroy()}
 })
 server.listen(Number(process.argv[2]||17890),'127.0.0.1',()=>{tick();setInterval(tick,60000)})

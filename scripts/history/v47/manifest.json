@@ -1,0 +1,125 @@
+{
+  "base": "1.9.46",
+  "frontend": "host/next-host/static/chunks/mt-print-faith-46b.js",
+  "files": [
+    {
+      "file": "host/mt-ink.cjs",
+      "baseFile": null,
+      "baseSha256": null,
+      "sha256": "806cc50e9f3e7a8b8fa6745419137674a3fcc27118369fc37c81bb0124587e87",
+      "bytes": 7464
+    },
+    {
+      "file": "host/mt-quality.cjs",
+      "baseFile": "host/mt-quality.cjs",
+      "baseSha256": "438333aab3de3c0c79727856f16c9d12d0b62b8fc8d281bd9a798d5e280c8005",
+      "sha256": "7c8ed2b1fc6d95793971f62977f8f0873793692bde63c440aa4bc59473eafbc2",
+      "bytes": 20831
+    },
+    {
+      "file": "host/next-host/server/chunks/lib_compose_ts_1xxebc-uasamv._.js",
+      "baseFile": "host/next-host/server/chunks/lib_compose_ts_1xxebc-uasamv._.js",
+      "baseSha256": "44ca9c471ba0c71535b2cedf59032d7d9abd0821faf055067d06ef764059f2c0",
+      "sha256": "f82b01769c63cbb8337edc40fc78378e85cd41141ebddfc2f60e58d73676259f",
+      "bytes": 12205
+    },
+    {
+      "file": "host/next-host/server/chunks/_07bs4aad6re0o._.js",
+      "baseFile": "host/next-host/server/chunks/_07bs4aad6re0o._.js",
+      "baseSha256": "765a33a095d383a798df86486bffa5eade940cf3c4fd3388d2a1f3aa1925efcf",
+      "sha256": "939a0751e3ef6d43bcc7cb39c7a3f03ce202fc3ad14c9109816ec40813679de1",
+      "bytes": 7524
+    },
+    {
+      "file": "host/next-host/server/chunks/lib_pipeline_ts_1wvt72fx0o97n._.js",
+      "baseFile": "host/next-host/server/chunks/lib_pipeline_ts_1wvt72fx0o97n._.js",
+      "baseSha256": "1c542ed4c27a81494bb1491a80568cca72f62138ddd9c39fd1eadb52ffcf7292",
+      "sha256": "53aac0df68c6caf96504bfb4ba1225b13b2d7471865fb806451ab7b28723c79d",
+      "bytes": 16238
+    },
+    {
+      "file": "host/next-host/server/chunks/_1xh03_55jx041._.js",
+      "baseFile": "host/next-host/server/chunks/_1xh03_55jx041._.js",
+      "baseSha256": "ac96c914c8303e3373e574edb9b684b004cc50dc0c12dbcc07db17d7d095f12e",
+      "sha256": "ccc87d152bf52132431fd48c17297b4e5782139a3fee290b0eba1d3075d6c156",
+      "bytes": 8474
+    },
+    {
+      "file": "host/next-host/static/chunks/mt-print-faith-46b.js",
+      "baseFile": "host/next-host/static/chunks/mt-temu-1946a.js",
+      "baseSha256": "c1aa01bbe248f86ee3d88ca8d6f54faf2e4f7530506e7a457a4c87e3beff1114",
+      "sha256": "7f98171679953ced11efdeb9f609242250deb76fcca4a9d092db84fda1576ee3",
+      "bytes": 309814
+    },
+    {
+      "file": "host/next-host/server/app/index.html",
+      "baseFile": "host/next-host/server/app/index.html",
+      "baseSha256": "651240648c2568528263857ff2fbda40a78debf92da1ead4607925197c48905a",
+      "sha256": "60f6dd1725425d34654812f3293a25cc23ee146112d267a6b76d4ad908c5e125",
+      "bytes": 8228
+    },
+    {
+      "file": "host/next-host/server/app/index.rsc",
+      "baseFile": "host/next-host/server/app/index.rsc",
+      "baseSha256": "2b961ec1618fce460b94839960024aaed791b6549750ba6ebad6b365c77600e2",
+      "sha256": "07f222f9884ba6e1216cbfd689d1061b8ffdf88522c825f8db62e62a7e284a07",
+      "bytes": 4900
+    },
+    {
+      "file": "host/next-host/server/app/page_client-reference-manifest.js",
+      "baseFile": "host/next-host/server/app/page_client-reference-manifest.js",
+      "baseSha256": "8bd1be9c2f61cbab4a3b1f2f7041bbd7d2d9f8a48612c056af8e3621975b223f",
+      "sha256": "babf610242e577d906422e515e931d27852378d102fae046cc50e378476dda85",
+      "bytes": 6658
+    },
+    {
+      "file": "host/next-host/server/app/index.segments/_full.segment.rsc",
+      "baseFile": "host/next-host/server/app/index.segments/_full.segment.rsc",
+      "baseSha256": "2b961ec1618fce460b94839960024aaed791b6549750ba6ebad6b365c77600e2",
+      "sha256": "07f222f9884ba6e1216cbfd689d1061b8ffdf88522c825f8db62e62a7e284a07",
+      "bytes": 4900
+    },
+    {
+      "file": "host/next-host/server/app/index.segments/__PAGE__.segment.rsc",
+      "baseFile": "host/next-host/server/app/index.segments/__PAGE__.segment.rsc",
+      "baseSha256": "f440ba3e011319cca99d27f2e19a407cab6b4d7e7740d18311b072547751a512",
+      "sha256": "0c65f7cae5f19cf7f5df8cbf6567459823bbed8baa6b6ba50cb7cdeaa34511bb",
+      "bytes": 4047
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.html",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.html",
+      "baseSha256": "651240648c2568528263857ff2fbda40a78debf92da1ead4607925197c48905a",
+      "sha256": "60f6dd1725425d34654812f3293a25cc23ee146112d267a6b76d4ad908c5e125",
+      "bytes": 8228
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.rsc",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.rsc",
+      "baseSha256": "2b961ec1618fce460b94839960024aaed791b6549750ba6ebad6b365c77600e2",
+      "sha256": "07f222f9884ba6e1216cbfd689d1061b8ffdf88522c825f8db62e62a7e284a07",
+      "bytes": 4900
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/_full.segment.rsc",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/_full.segment.rsc",
+      "baseSha256": "2b961ec1618fce460b94839960024aaed791b6549750ba6ebad6b365c77600e2",
+      "sha256": "07f222f9884ba6e1216cbfd689d1061b8ffdf88522c825f8db62e62a7e284a07",
+      "bytes": 4900
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/__PAGE__.segment.rsc",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/__PAGE__.segment.rsc",
+      "baseSha256": "f440ba3e011319cca99d27f2e19a407cab6b4d7e7740d18311b072547751a512",
+      "sha256": "0c65f7cae5f19cf7f5df8cbf6567459823bbed8baa6b6ba50cb7cdeaa34511bb",
+      "bytes": 4047
+    },
+    {
+      "file": "host/lib/compose.ts",
+      "baseFile": "host/lib/compose.ts",
+      "baseSha256": "6de5c0b05ca2187594b5083a31c21ff77fb2a8425d37e617191b8caf51d875b3",
+      "sha256": "80f60588179704a19ec13f15637f6a2fddff3fc06d1aad4a79e43297bfb336b0",
+      "bytes": 18491
+    }
+  ]
+}

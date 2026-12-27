@@ -1,4 +1,11 @@
-# MT 采集器 1.9.37
+# MT 采集器 1.9.48
+
+[更新说明](CHANGELOG.md) · [源码完整性](SOURCE-REPORT.md) · [逐文件记录](release/INVENTORY.tsv)
+
+这是正式热更新的脱敏维护备份。请先阅读完整性报告。历史脚本含生产路径，禁止直接在生产环境试运行。
+
+## 以下为历史文档，描述 1.9.37 的恢复流程
+
 
 Windows 桌面客户端、商品管理页面、抠图服务及自建图库的代码归档。基于 [上游项目](https://github.com/fledgling-dev/quan-zi-dong-cai-ji-kou-tu-mo-te-sheng-cheng-TM) 整理。此分支基于 source-1.9.21 和已校验的 1.9.37 Windows 热更新包。
 

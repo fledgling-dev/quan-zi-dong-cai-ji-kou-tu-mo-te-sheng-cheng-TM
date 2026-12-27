@@ -15,107 +15,21 @@ import { colorOf, garmentOf, modelColor, type Spot } from "./garments"
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v)
 
-// A cutout often keeps the original tee colour around the artwork as an opaque block. When the edge of the
-// artwork is a flat white or black field, that field is the cloth, not the print: turn it transparent so only
-// the ink stays. The result is cropped tight to the ink.
+// Preserve all tones, holes and partially covered pixels. Only remove empty margins.
 export async function extractInk(png: Buffer): Promise<Buffer> {
-  const { data, info } = await sharp(png).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
-  const w = info.width
-  const h = info.height
-  let x0 = w
-  let y0 = h
-  let x1 = -1
-  let y1 = -1
-  let opaque = 0
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (data[(y * w + x) * 4 + 3] <= 16) continue
-      opaque++
-      if (x < x0) x0 = x
-      if (x > x1) x1 = x
-      if (y < y0) y0 = y
-      if (y > y1) y1 = y
-    }
+  const {data,info}=await sharp(png).toColourspace("srgb").ensureAlpha().raw().toBuffer({resolveWithObject:true})
+  const {width:w,height:h}=info
+  let left=w,top=h,right=-1,bottom=-1
+  for(let y=0,k=3;y<h;y++)for(let x=0;x<w;x++,k+=4){
+    if(data[k]===0) continue
+    left=Math.min(x,left)
+    right=Math.max(x,right)
+    top=Math.min(y,top)
+    bottom=y
   }
-  if (!opaque) return png
-
-  const bw = x1 - x0 + 1
-  const bh = y1 - y0 + 1
-  let paper: Tone | null = null
-  if (opaque / (bw * bh) > 0.7) {
-    const ring = Math.max(2, Math.round(Math.min(bw, bh) * 0.03))
-    let n = 0
-    let white = 0
-    let black = 0
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) {
-        if (x - x0 >= ring && x1 - x >= ring && y - y0 >= ring && y1 - y >= ring) continue
-        const i = (y * w + x) * 4
-        if (data[i + 3] <= 16) continue
-        n++
-        const mx = Math.max(data[i], data[i + 1], data[i + 2])
-        const mn = Math.min(data[i], data[i + 1], data[i + 2])
-        if (mn >= 225) white++
-        else if (mx <= 35) black++
-      }
-    }
-    if (n > 0) paper = white / n > 0.6 ? "white" : black / n > 0.6 ? "black" : null
-  }
-
-  const out = Buffer.from(data)
-  if (paper) {
-    for (let i = 0; i < out.length; i += 4) {
-      if (data[i + 3] <= 16) {
-        out[i + 3] = 0
-        continue
-      }
-      const r = data[i]
-      const g = data[i + 1]
-      const b = data[i + 2]
-      // Colour is un-blended with the very same alpha it is written with, so laying the ink back over a pure
-      // white/black tee reproduces the original pixel instead of boosting its brightness.
-      if (paper === "white") {
-        const d = (255 - Math.min(r, g, b)) / 255
-        const a = clamp01((d - 0.06) / 0.22)
-        const k = Math.max(a, 0.08)
-        out[i] = Math.round(Math.max(0, Math.min(255, 255 - (255 - r) / k)))
-        out[i + 1] = Math.round(Math.max(0, Math.min(255, 255 - (255 - g) / k)))
-        out[i + 2] = Math.round(Math.max(0, Math.min(255, 255 - (255 - b) / k)))
-        out[i + 3] = Math.round(a * (data[i + 3] / 255) * 255)
-      } else {
-        const v = Math.max(r, g, b) / 255
-        const a = clamp01((v - 0.06) / 0.22)
-        const k = Math.max(a, 0.08)
-        out[i] = Math.round(Math.min(255, r / k))
-        out[i + 1] = Math.round(Math.min(255, g / k))
-        out[i + 2] = Math.round(Math.min(255, b / k))
-        out[i + 3] = Math.round(a * (data[i + 3] / 255) * 255)
-      }
-    }
-  }
-
-  let ix0 = w
-  let iy0 = h
-  let ix1 = -1
-  let iy1 = -1
-  let ink = 0
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      if (out[(y * w + x) * 4 + 3] <= 24) continue
-      ink++
-      if (x < ix0) ix0 = x
-      if (x > ix1) ix1 = x
-      if (y < iy0) iy0 = y
-      if (y > iy1) iy1 = y
-    }
-  }
-  // Keying removed (almost) everything: the "paper" guess was wrong, keep the cutout as it came.
-  if (paper && ink < opaque * 0.015) return sharp(png).extract({ left: x0, top: y0, width: bw, height: bh }).png().toBuffer()
-  if (!ink) return png
-  return sharp(out, { raw: { width: w, height: h, channels: 4 } })
-    .extract({ left: ix0, top: iy0, width: ix1 - ix0 + 1, height: iy1 - iy0 + 1 })
-    .png()
-    .toBuffer()
+  if(right<0) throw Error("空白印花，请复核原文件")
+  if(left===0&&top===0&&right===w-1&&bottom===h-1)return png
+  return sharp(png).extract({left,top,width:right-left+1,height:bottom-top+1}).png().toBuffer()
 }
 
 // Detect the original garment from the torso below the typical chest print.
@@ -322,7 +236,7 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer, spot?:
   const printW = Math.max(40, Math.round(pw * W))
   const resized = sharp(trimmed)
     .resize({ width: printW, height: Math.round(H * maxH), fit: "inside", kernel: "lanczos3" })
-    .sharpen({ sigma: 0.7, m1: 0.8, m2: 1.4 })
+    .toColourspace("srgb")
   const { data: pr, info: pi } = await resized.ensureAlpha().raw().toBuffer({ resolveWithObject: true })
 
   const left = Math.max(0, Math.min(W - pi.width, Math.round(px * W - pi.width / 2)))
@@ -342,21 +256,13 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer, spot?:
     mean += gray[p]
   }
   mean = Math.max(mean / gray.length, 1)
-  const isDark = mean < 90
-
   const out = Buffer.from(region)
-  for (let p = 0, i = 0, j = 0; p < gray.length; p++, i += 3, j += 4) {
-    const alpha = (pr[j + 3] / 255) * 0.94
-    if (alpha <= 0) continue
-    const shade = isDark
-      ? Math.min(1.15, Math.max(0.85, 0.92 + (gray[p] - mean) / 255))
-      : Math.min(1.05, Math.max(0.72, 0.9 + (gray[p] - mean) / 160))
-    // Ink soaks into the cloth: on a light tee the folds and weave still show through dark ink.
-    const showThrough = isDark ? 0 : 0.09 * gray[p]
-    for (let c = 0; c < 3; c++) {
-      const v = Math.min(255, pr[j + c] * shade + showThrough)
-      out[i + c] = Math.round(region[i + c] * (1 - alpha) + v * alpha)
-    }
+  type Runtime = { mtQuality?: { blend: (id:number,buf:Buffer,cloth:Buffer,ink:Buffer,w:number,gray:Float32Array,mean:number,out:Buffer)=>void } }
+  const quality=(globalThis as typeof globalThis & Runtime).mtQuality
+  if(quality) quality.blend(blank.id,printPng,region,pr,pi.width,gray,mean,out)
+  else for(let i=0,k=0;i<pr.length;i+=4,k+=3){
+    const alpha=pr[i+3]/255
+    for(let ch=0;ch<3;ch++) out[k+ch]=Math.round(region[k+ch]*(1-alpha)+pr[i+ch]*alpha)
   }
 
   const patch = await sharp(out, { raw: { width: pi.width, height: pi.height, channels: 3 } })
@@ -364,7 +270,7 @@ export async function composeOnModel(blank: BlankModel, printPng: Buffer, spot?:
     .toBuffer()
   return sharp(await base.toBuffer())
     .composite([{ input: patch, left, top }])
-    .jpeg({ quality: 93 })
+    .jpeg({ quality: 95, chromaSubsampling: "4:4:4" })
     .toBuffer()
 }
 

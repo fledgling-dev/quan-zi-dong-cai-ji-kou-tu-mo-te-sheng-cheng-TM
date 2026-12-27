@@ -1,0 +1,76 @@
+{
+  "base": "1.9.37",
+  "frontend": "host/next-host/static/chunks/mt-picker-1937-1.js",
+  "files": [
+    {
+      "file": "host/next-host/static/chunks/mt-picker-1937-1.js",
+      "baseFile": "host/next-host/static/chunks/mt-sync-1936e.js",
+      "baseSha256": "ac75a16c805c856a353a7325be0733011dbdbee45061df737ad4515ec62fad8d",
+      "sha256": "96802fd9069fd4ab2a993f7f1bb68d96b023a8100156cf812fe17aecbf65a2c2",
+      "bytes": 299739
+    },
+    {
+      "file": "host/next-host/server/app/index.html",
+      "baseFile": "host/next-host/server/app/index.html",
+      "baseSha256": "0ac9d8f1d72d318d5e23f18433ffd321906b8c5ad675b0f8adad1c354d6e5316",
+      "sha256": "4f78b0d178a1c645f51e9f01143f79d760eab692cd72242ac368a8d34fe8b30c",
+      "bytes": 8222
+    },
+    {
+      "file": "host/next-host/server/app/index.rsc",
+      "baseFile": "host/next-host/server/app/index.rsc",
+      "baseSha256": "381a3a34dcb979d5df05b864de8f871f3e1a072f919c86cfe4d44e73da10e4ad",
+      "sha256": "6374263cc49f423c8715950fb8e3ede6a5c3e974457225e71a937f0efb214871",
+      "bytes": 4896
+    },
+    {
+      "file": "host/next-host/server/app/page_client-reference-manifest.js",
+      "baseFile": "host/next-host/server/app/page_client-reference-manifest.js",
+      "baseSha256": "6a03c23be996c6663476f4b57f3f52991ef617f47cb52ce59624f6c586c95c48",
+      "sha256": "c6b0e3324638055ea07474d9afc87ad1a796f3649edc0d7fc2e9fc8de44a458f",
+      "bytes": 6654
+    },
+    {
+      "file": "host/next-host/server/app/index.segments/_full.segment.rsc",
+      "baseFile": "host/next-host/server/app/index.segments/_full.segment.rsc",
+      "baseSha256": "381a3a34dcb979d5df05b864de8f871f3e1a072f919c86cfe4d44e73da10e4ad",
+      "sha256": "6374263cc49f423c8715950fb8e3ede6a5c3e974457225e71a937f0efb214871",
+      "bytes": 4896
+    },
+    {
+      "file": "host/next-host/server/app/index.segments/__PAGE__.segment.rsc",
+      "baseFile": "host/next-host/server/app/index.segments/__PAGE__.segment.rsc",
+      "baseSha256": "e5d803c7af4b5697f71e9a4e326a43610fd1718c5f07854557fc910a16aa5e0f",
+      "sha256": "9e94984c3ccb9e515316721014d74df51e0e0a18a1cd22cabc7893001ea23968",
+      "bytes": 4043
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.html",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.html",
+      "baseSha256": "0ac9d8f1d72d318d5e23f18433ffd321906b8c5ad675b0f8adad1c354d6e5316",
+      "sha256": "4f78b0d178a1c645f51e9f01143f79d760eab692cd72242ac368a8d34fe8b30c",
+      "bytes": 8222
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.rsc",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.rsc",
+      "baseSha256": "381a3a34dcb979d5df05b864de8f871f3e1a072f919c86cfe4d44e73da10e4ad",
+      "sha256": "6374263cc49f423c8715950fb8e3ede6a5c3e974457225e71a937f0efb214871",
+      "bytes": 4896
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/_full.segment.rsc",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/_full.segment.rsc",
+      "baseSha256": "381a3a34dcb979d5df05b864de8f871f3e1a072f919c86cfe4d44e73da10e4ad",
+      "sha256": "6374263cc49f423c8715950fb8e3ede6a5c3e974457225e71a937f0efb214871",
+      "bytes": 4896
+    },
+    {
+      "file": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/__PAGE__.segment.rsc",
+      "baseFile": "host/next-host/server/route-cache/APP_PAGE/c6377dd9ce6a1c2cd100eb4344e843eb4639b9ed26f84643f77680e9eb454c4b/$/index.segments/__PAGE__.segment.rsc",
+      "baseSha256": "e5d803c7af4b5697f71e9a4e326a43610fd1718c5f07854557fc910a16aa5e0f",
+      "sha256": "9e94984c3ccb9e515316721014d74df51e0e0a18a1cd22cabc7893001ea23968",
+      "bytes": 4043
+    }
+  ]
+}
